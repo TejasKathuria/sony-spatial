@@ -177,18 +177,15 @@ public final class SpatialAudioEngine: ObservableObject {
         renderState.turnAmount = t
 
         if sourceNodes.count >= 12 {
-            // 1. ALL instrument channels converge toward 0° (dead-center in front of you, played by BOTH L & R)
+            // 1. ALL instrument channels converge to 0° (dead-center in front of you, played by BOTH L & R)
+            //    with symmetric gain so looking Right behaves identically to looking Left.
             let spread = 1.0 - t
-            let rightTurn = max(0.0, -normTurn) // 0..1 when looking Right
-            let leftTurn = max(0.0, normTurn)   // 0..1 when looking Left
-
-            let leftInstGain: Float = (1.0 + 0.45 * leftTurn) * (1.0 - 0.35 * rightTurn)
-            let rightInstGain: Float = (1.0 + 0.45 * rightTurn) * (1.0 - 0.35 * leftTurn)
+            let instGain: Float = 1.0 + 0.45 * t
 
             sourceNodes[0].position = Self.pointOnSphere(azimuthDeg: -40.0 * soundstageWidth * spread, elevationDeg: 0)
             sourceNodes[1].position = Self.pointOnSphere(azimuthDeg: 40.0 * soundstageWidth * spread, elevationDeg: 0)
-            sourceNodes[0].volume = leftInstGain
-            sourceNodes[1].volume = rightInstGain
+            sourceNodes[0].volume = instGain
+            sourceNodes[1].volume = instGain
 
             // 2. Singer/Vocals (C) pan to the opposite ear (±95°) & fade low
             let vocalAzimuth = normTurn * 95.0 // +yaw (Left) -> +95° (Right ear); -yaw (Right) -> -95° (Left ear)
@@ -200,17 +197,15 @@ public final class SpatialAudioEngine: ObservableObject {
             // 3. Rear is Woofer: turning toward rear emphasizes the rear subwoofer smoothly
             sourceNodes[3].volume = 0.85 * lfeBoost * (1.0 + 0.85 * rearAmount)
 
-            // 4. Surrounds & heights also converge to 0° (played by BOTH L & R in front of you)
-            //    and emphasize the side you are looking toward
+            // 4. Surrounds & heights also converge symmetrically to 0° (played by BOTH L & R in front of you)
+            let surrTurnGain = 1.10 * surroundBoost * (1.0 + 0.35 * t)
             for idx in 4..<12 {
                 let ch = Self.atmos714Channels[idx]
                 sourceNodes[idx].position = Self.pointOnSphere(
                     azimuthDeg: ch.azimuthDeg * soundstageWidth * spread,
                     elevationDeg: ch.elevationDeg * (1.0 - 0.5 * t)
                 )
-                let isLeftCh = ch.azimuthDeg < 0
-                let sideGain = isLeftCh ? leftInstGain : rightInstGain
-                sourceNodes[idx].volume = 1.10 * surroundBoost * sideGain
+                sourceNodes[idx].volume = surrTurnGain
             }
         }
     }
