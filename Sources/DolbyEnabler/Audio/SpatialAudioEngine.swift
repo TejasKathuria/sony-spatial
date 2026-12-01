@@ -159,8 +159,8 @@ public final class SpatialAudioEngine: ObservableObject {
         if sourceNodes.count >= 4 {
             let rawYaw = quaternion.toEulerDegrees().yaw * yScale
             let turn = Float(min(1.0, abs(rawYaw) / 50.0))
-            let instGain: Float = 1.0 + 0.35 * turn
-            let vocalGain: Float = max(0.35, 1.0 - 0.65 * turn)
+            let instGain: Float = 1.0 + 0.40 * turn
+            let vocalGain: Float = max(0.08, 1.0 - 0.92 * turn)
             sourceNodes[0].volume = instGain
             sourceNodes[1].volume = instGain
             sourceNodes[2].volume = vocalGain
@@ -635,13 +635,13 @@ private final class SharedRenderState: @unchecked Sendable {
         ring.readChannel(0, fromStartFrame: startFrame, frameCount: frameCount, into: scratchL)
         ring.readChannel(1, fromStartFrame: startFrame, frameCount: frameCount, into: scratchR)
 
-        let width: Float = 0.38 * max(0.3, surround3DIntensity)
+        let vocalCancel: Float = 0.95 // removes ~100% of center vocals from L & R
 
         switch chIdx {
-        case 0: // L: Clean left instruments (center vocals reduced)
-            for i in 0..<frameCount { dst[i] = scratchL[i] - width * scratchR[i] }
-        case 1: // R: Clean right instruments (center vocals reduced)
-            for i in 0..<frameCount { dst[i] = scratchR[i] - width * scratchL[i] }
+        case 0: // L: Left instruments only (0 vocals)
+            for i in 0..<frameCount { dst[i] = scratchL[i] - vocalCancel * scratchR[i] }
+        case 1: // R: Right instruments only (0 vocals)
+            for i in 0..<frameCount { dst[i] = scratchR[i] - vocalCancel * scratchL[i] }
         case 2: // C: Clean center vocals (shaped 180 Hz - 7.5 kHz by vocalEQ)
             for i in 0..<frameCount { dst[i] = 0.52 * (scratchL[i] + scratchR[i]) }
         case 3: // SUB: Rear woofer bass (< 85 Hz by subwooferLPF)
