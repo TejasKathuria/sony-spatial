@@ -176,10 +176,13 @@ public final class SpatialAudioEngine: ObservableObject {
         let t = abs(normTurn)
 
         if sourceNodes.count >= 12 {
-            // 1. Instruments (L, R) converge toward center (0°) as you turn left/right
+            // 1. Instruments (L, R) converge toward center (0°) & boost cleanly as you turn left/right
             let frontSpread = 1.0 - 0.85 * t
+            let instGain: Float = 1.0 + 0.45 * t
             sourceNodes[0].position = Self.pointOnSphere(azimuthDeg: -40.0 * soundstageWidth * frontSpread, elevationDeg: 0)
             sourceNodes[1].position = Self.pointOnSphere(azimuthDeg: 40.0 * soundstageWidth * frontSpread, elevationDeg: 0)
+            sourceNodes[0].volume = instGain
+            sourceNodes[1].volume = instGain
 
             // 2. Vocals (C) pan to opposite ear & drop low so turns stay instrumental-centric
             let vocalAzimuth = normTurn * 85.0 // +yaw (Left) -> +85° (Right ear); -yaw (Right) -> -85° (Left ear)
@@ -191,14 +194,16 @@ public final class SpatialAudioEngine: ObservableObject {
             // 3. Rear is Woofer: turning toward rear emphasizes the rear subwoofer smoothly
             sourceNodes[3].volume = 0.85 * lfeBoost * (1.0 + 0.85 * rearAmount)
 
-            // 4. Surrounds & heights stay rich and instrumental
+            // 4. Surrounds & heights stay rich and instrumental (boosted slightly on turns)
             let surrSpread = 1.0 - 0.45 * t
+            let surrTurnGain = 1.10 * surroundBoost * (1.0 + 0.25 * t)
             for idx in 4..<12 {
                 let ch = Self.atmos714Channels[idx]
                 sourceNodes[idx].position = Self.pointOnSphere(
                     azimuthDeg: ch.azimuthDeg * soundstageWidth * surrSpread,
                     elevationDeg: ch.elevationDeg
                 )
+                sourceNodes[idx].volume = surrTurnGain
             }
         }
     }
