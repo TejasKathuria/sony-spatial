@@ -92,7 +92,8 @@ public final class HeadStageNSView: NSView {
         for ch in SpatialAudioEngine.atmos714Channels {
             let isTweeter = ch.elevationDeg > 10
             let isWoofer = ch.isLFE
-            let r = isTweeter ? heightRadius : (isWoofer ? earRadius * 0.92 : earRadius)
+            let isCloseCenter = ch.label == "C"
+            let r = (isTweeter || isCloseCenter) ? heightRadius : (isWoofer ? earRadius * 0.92 : earRadius)
             let rad = Double(ch.azimuthDeg) * .pi / 180.0
             let sx = center.x + CGFloat(sin(rad)) * r
             let sy = center.y + CGFloat(cos(rad)) * r

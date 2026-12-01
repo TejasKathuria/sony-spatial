@@ -23,11 +23,12 @@ public final class SpatialAudioEngine: ObservableObject {
         public let label: String
         public let azimuthDeg: Float
         public let elevationDeg: Float
+        public let distance: Float
         public let isLFE: Bool
 
         /// Position on a virtual sphere in Apple audio space (+X Right, +Y Up, -Z Forward).
-        public func position3D(widthScale: Float = 1.25) -> AVAudio3DPoint {
-            let r: Float = 2.0
+        public func position3D(widthScale: Float = 1.0) -> AVAudio3DPoint {
+            let r: Float = distance
             let scaledAz = max(-175.0, min(175.0, azimuthDeg * widthScale))
             let az = scaledAz * .pi / 180.0
             let el = elevationDeg * .pi / 180.0
@@ -38,12 +39,12 @@ public final class SpatialAudioEngine: ObservableObject {
         }
     }
 
-    /// Clean 3.1 speaker layout: L (-90°), R (+90°), C (0°) + 1 Woofer (SUB, 180°) behind.
+    /// Clean 3.1 speaker layout: L (-90°), R (+90°), closer C (0°, 1.2m) + 1 Woofer (SUB, 180°) behind.
     public static let atmos714Channels: [SpeakerChannel] = [
-        SpeakerChannel(id: 0, label: "L",   azimuthDeg: -90, elevationDeg: 0,   isLFE: false),
-        SpeakerChannel(id: 1, label: "R",   azimuthDeg: 90,  elevationDeg: 0,   isLFE: false),
-        SpeakerChannel(id: 2, label: "C",   azimuthDeg: 0,   elevationDeg: 0,   isLFE: false),
-        SpeakerChannel(id: 3, label: "SUB", azimuthDeg: 180, elevationDeg: -10, isLFE: true)
+        SpeakerChannel(id: 0, label: "L",   azimuthDeg: -90, elevationDeg: 0,   distance: 2.0, isLFE: false),
+        SpeakerChannel(id: 1, label: "R",   azimuthDeg: 90,  elevationDeg: 0,   distance: 2.0, isLFE: false),
+        SpeakerChannel(id: 2, label: "C",   azimuthDeg: 0,   elevationDeg: 0,   distance: 1.2, isLFE: false),
+        SpeakerChannel(id: 3, label: "SUB", azimuthDeg: 180, elevationDeg: -10, distance: 2.0, isLFE: true)
     ]
 
     @Published public private(set) var isRunning: Bool = false
