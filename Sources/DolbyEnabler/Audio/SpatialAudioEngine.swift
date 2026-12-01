@@ -592,48 +592,24 @@ private final class SharedRenderState: @unchecked Sendable {
             return
         }
 
-        // Clean 3.1 Vocal-Band Mid/Side Separation:
-        // - Extracts 280 Hz – 4500 Hz center-panned vocals into scratchVocal -> Center (C)
-        // - Subtracts vocal band from L and R -> L & R play ONLY instruments (bass, guitars, synths, cymbals)
-        // - SUB (3) -> Rear woofer (< 85 Hz bass)
-        if lastPreparedSampleTime != lastSampleTime {
-            lastPreparedSampleTime = lastSampleTime
-            ring.readChannel(0, fromStartFrame: startFrame, frameCount: frameCount, into: scratchL)
-            ring.readChannel(1, fromStartFrame: startFrame, frameCount: frameCount, into: scratchR)
+        // Clean, natural 3.1 separation (zero phase-comb distortion):
+        // - L (-90°) & R (+90°): clean stereo instruments
+        // - C (0°): clean center vocals
+        // - SUB (180°): rear subwoofer bass
+        ring.readChannel(0, fromStartFrame: startFrame, frameCount: frameCount, into: scratchL)
+        ring.readChannel(1, fromStartFrame: startFrame, frameCount: frameCount, into: scratchR)
 
-            // 2nd-order Butterworth HPF (280 Hz @ 44.1 kHz) + LPF (4500 Hz @ 44.1 kHz)
-            // HPF 280 Hz, Q=0.7071
-            let hpB0: Float = 0.97219, hpB1: Float = -1.94438, hpB2: Float = 0.97219
-            let hpA1: Float = -1.94361, hpA2: Float = 0.94516
-            // LPF 4500 Hz, Q=0.7071
-            let lpB0: Float = 0.067455, lpB1: Float = 0.13491, lpB2: Float = 0.067455
-            let lpA1: Float = -1.14298, lpA2: Float = 0.41280
-
-            for i in 0..<frameCount {
-                let mid = 0.5 * (scratchL[i] + scratchR[i])
-                // High-pass 280 Hz
-                let hpOut = hpB0 * mid + hpZ1
-                hpZ1 = hpB1 * mid - hpA1 * hpOut + hpZ2
-                hpZ2 = hpB2 * mid - hpA2 * hpOut
-                // Low-pass 4500 Hz
-                let lpOut = lpB0 * hpOut + lpZ1
-                lpZ1 = lpB1 * hpOut - lpA1 * lpOut + lpZ2
-                lpZ2 = lpB2 * hpOut - lpA2 * lpOut
-                scratchVocal[i] = lpOut
-            }
-        }
-
-        let vocalRemove: Float = 0.85
+        let width: Float = 0.20 * surround3DIntensity
 
         switch chIdx {
-        case 0: // L: Left instruments (center vocal band removed)
-            for i in 0..<frameCount { dst[i] = scratchL[i] - vocalRemove * scratchVocal[i] }
-        case 1: // R: Right instruments (center vocal band removed)
-            for i in 0..<frameCount { dst[i] = scratchR[i] - vocalRemove * scratchVocal[i] }
-        case 2: // C: Center vocals only (280 Hz - 4500 Hz)
-            for i in 0..<frameCount { dst[i] = 1.15 * scratchVocal[i] }
+        case 0: // L: Clean left instruments
+            for i in 0..<frameCount { dst[i] = scratchL[i] - width * scratchR[i] }
+        case 1: // R: Clean right instruments
+            for i in 0..<frameCount { dst[i] = scratchR[i] - width * scratchL[i] }
+        case 2: // C: Clean center vocals
+            for i in 0..<frameCount { dst[i] = 0.45 * (scratchL[i] + scratchR[i]) }
         case 3: // SUB: Rear woofer bass
-            for i in 0..<frameCount { dst[i] = 0.65 * (scratchL[i] + scratchR[i]) }
+            for i in 0..<frameCount { dst[i] = 0.55 * (scratchL[i] + scratchR[i]) }
         default:
             dst.initialize(repeating: 0, count: frameCount)
         }
