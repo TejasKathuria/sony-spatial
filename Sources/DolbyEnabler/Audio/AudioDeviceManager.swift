@@ -117,6 +117,76 @@ public final class AudioDeviceManager: ObservableObject {
         return status == noErr
     }
 
+    public func getOutputVolume(_ deviceID: AudioDeviceID) -> Float {
+        // Try virtual main volume first (works on Bluetooth A2DP headphones like WH-1000XM5)
+        var vol: Float32 = 0.75
+        var size = UInt32(MemoryLayout<Float32>.size)
+        var vAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        if AudioObjectGetPropertyData(deviceID, &vAddr, 0, nil, &size, &vol) == noErr {
+            return vol
+        }
+        // Fallback: channel 1 scalar volume
+        var chAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyVolumeScalar,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: 1
+        )
+        if AudioObjectGetPropertyData(deviceID, &chAddr, 0, nil, &size, &vol) == noErr {
+            return vol
+        }
+        return 0.75
+    }
+
+    @discardableResult
+    public func setOutputVolume(_ deviceID: AudioDeviceID, volume: Float) -> Bool {
+        var vol = Float32(max(0.0, min(1.0, volume)))
+        let size = UInt32(MemoryLayout<Float32>.size)
+
+        var vAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        if AudioObjectSetPropertyData(deviceID, &vAddr, 0, nil, size, &vol) == noErr {
+            return true
+        }
+
+        var ok = false
+        for ch: UInt32 in [0, 1, 2] {
+            var chAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeScalar,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: ch
+            )
+            if AudioObjectSetPropertyData(deviceID, &chAddr, 0, nil, size, &vol) == noErr {
+                ok = true
+            }
+        }
+        return ok
+    }
+
+    @discardableResult
+    public func setOutputMute(_ deviceID: AudioDeviceID, muted: Bool) -> Bool {
+        var val: UInt32 = muted ? 1 : 0
+        let size = UInt32(MemoryLayout<UInt32>.size)
+        var ok = false
+        for ch: UInt32 in [0, 1, 2] {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyMute,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: ch
+            )
+            if AudioObjectSetPropertyData(deviceID, &addr, 0, nil, size, &val) == noErr {
+                ok = true
+            }
+        }
+        return ok
+    }
+
     private func getAllAudioDeviceIDs() -> [AudioDeviceID] {
         var addr = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,

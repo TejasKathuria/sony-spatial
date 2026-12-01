@@ -81,14 +81,15 @@ public final class SpatialAudioEngine: ObservableObject {
     @Published public var invertYaw: Bool = false
     @Published public var invertPitch: Bool = false
 
-    @Published public var masterVolume: Float = 1.55 {
+    @Published public var masterVolume: Float = 1.0 {
         didSet {
-            audioEngine.mainMixerNode.outputVolume = isMuted ? 0.0 : masterVolume
+            // Keep internal DSP at unity gain (1.0) so it never clips; hardware volume is set on XM5
+            audioEngine.mainMixerNode.outputVolume = isMuted ? 0.0 : 1.0
         }
     }
     @Published public var isMuted: Bool = false {
         didSet {
-            audioEngine.mainMixerNode.outputVolume = isMuted ? 0.0 : masterVolume
+            audioEngine.mainMixerNode.outputVolume = isMuted ? 0.0 : 1.0
         }
     }
     @Published public var lfeBoost: Float = 1.15 {
@@ -180,12 +181,17 @@ public final class SpatialAudioEngine: ObservableObject {
             sourceNodes[0].position = Self.pointOnSphere(azimuthDeg: -40.0 * soundstageWidth * frontSpread, elevationDeg: 0)
             sourceNodes[1].position = Self.pointOnSphere(azimuthDeg: 40.0 * soundstageWidth * frontSpread, elevationDeg: 0)
 
-            // 2. Vocals (C) pan to opposite ear (Right when facing Left, Left when facing Right) & fade low
+            // 2. Vocals (C) pan to opposite ear & drop low so turns stay instrumental-centric
             let vocalAzimuth = normTurn * 85.0 // +yaw (Left) -> +85° (Right ear); -yaw (Right) -> -85° (Left ear)
             sourceNodes[2].position = Self.pointOnSphere(azimuthDeg: vocalAzimuth, elevationDeg: 0)
-            sourceNodes[2].volume = max(0.32, 1.0 - 0.65 * t)
+            let rearAmount = Float(max(0.0, min(1.0, (abs(rawYaw) - 70.0) / 70.0)))
+            let vocalLevel = max(0.12, 1.0 - 0.88 * t) * (1.0 - 0.45 * rearAmount)
+            sourceNodes[2].volume = vocalLevel
 
-            // 3. Surrounds & heights gently center their instruments while staying enveloping
+            // 3. Rear is Woofer: turning toward rear emphasizes the rear subwoofer smoothly
+            sourceNodes[3].volume = 0.85 * lfeBoost * (1.0 + 0.85 * rearAmount)
+
+            // 4. Surrounds & heights stay rich and instrumental
             let surrSpread = 1.0 - 0.45 * t
             for idx in 4..<12 {
                 let ch = Self.atmos714Channels[idx]
@@ -365,13 +371,13 @@ public final class SpatialAudioEngine: ObservableObject {
                 audioEngine.connect(node, to: environmentNode, format: monoFormat)
                 node.renderingAlgorithm = .HRTFHQ
                 node.position = chInfo.position3D(widthScale: soundstageWidth)
-                node.volume = (chIdx >= 4) ? (1.35 * surroundBoost) : 1.35
+                node.volume = (chIdx >= 4) ? (1.10 * surroundBoost) : 1.0
             }
         }
 
         audioEngine.connect(environmentNode, to: clarityEQ, format: stereoFormat)
         audioEngine.connect(clarityEQ, to: audioEngine.mainMixerNode, format: stereoFormat)
-        audioEngine.mainMixerNode.outputVolume = isMuted ? 0.0 : masterVolume
+        audioEngine.mainMixerNode.outputVolume = isMuted ? 0.0 : 1.0
 
         // Monitor live output peak from mainMixerNode
         audioEngine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buf, _ in

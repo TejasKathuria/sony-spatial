@@ -20,8 +20,8 @@ public final class MainWindowController: NSWindowController {
     private let recenterButton = NSButton(title: "Re-center Head", target: nil, action: nil)
     private let testSweepButton = NSButton(title: "Test Speakers", target: nil, action: nil)
 
-    private let volumeSlider = NSSlider(value: 1.55, minValue: 0.0, maxValue: 2.5, target: nil, action: nil)
-    private let volumeValueLabel = NSTextField(labelWithString: "155%")
+    private let volumeSlider = NSSlider(value: 0.75, minValue: 0.0, maxValue: 1.0, target: nil, action: nil)
+    private let volumeValueLabel = NSTextField(labelWithString: "75%")
     private let muteButton = NSButton(checkboxWithTitle: "Mute", target: nil, action: nil)
 
     private let footerStatusLabel = NSTextField(labelWithString: "")
@@ -207,6 +207,19 @@ public final class MainWindowController: NSWindowController {
         footerStatusLabel.stringValue = deviceManager.isDriverInstalled
             ? (spatialEngine.isRunning ? "7.1.4 Spatial Engine Running" : "Ready — Click Enable Spatial Audio")
             : "Virtual 7.1.4 Driver Required"
+
+        if let outDev = selectedOutputDevice() {
+            let hwVol = deviceManager.getOutputVolume(outDev.id)
+            volumeSlider.doubleValue = Double(hwVol)
+            volumeValueLabel.stringValue = (muteButton.state == .on) ? "Muted" : "\(Int(round(hwVol * 100)))%"
+        }
+    }
+
+    private func selectedOutputDevice() -> AudioDeviceInfo? {
+        let outIdx = settingsController.outputPopup.indexOfSelectedItem
+        let outUIDs = settingsController.outputDeviceUIDs
+        guard outIdx >= 0, outIdx < outUIDs.count else { return nil }
+        return deviceManager.outputDevices.first(where: { $0.uid == outUIDs[outIdx] })
     }
 
     @objc public func onToggleEngine() {
@@ -249,8 +262,12 @@ public final class MainWindowController: NSWindowController {
 
     @objc private func onVolumeChanged() {
         let vol = Float(volumeSlider.doubleValue)
-        spatialEngine.masterVolume = vol
-        spatialEngine.isMuted = (muteButton.state == .on)
-        volumeValueLabel.stringValue = spatialEngine.isMuted ? "Muted" : "\(Int(round(vol * 100)))%"
+        let muted = (muteButton.state == .on)
+        spatialEngine.isMuted = muted
+        if let outDev = selectedOutputDevice() {
+            deviceManager.setOutputVolume(outDev.id, volume: vol)
+            deviceManager.setOutputMute(outDev.id, muted: muted)
+        }
+        volumeValueLabel.stringValue = muted ? "Muted" : "\(Int(round(vol * 100)))%"
     }
 }
