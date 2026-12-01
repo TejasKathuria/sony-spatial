@@ -38,10 +38,10 @@ public final class SpatialAudioEngine: ObservableObject {
         }
     }
 
-    /// Clean 3.1 speaker layout: L, R, C in front + 1 Woofer (SUB) behind.
+    /// Clean 3.1 speaker layout: L (-90°), R (+90°), C (0°) + 1 Woofer (SUB, 180°) behind.
     public static let atmos714Channels: [SpeakerChannel] = [
-        SpeakerChannel(id: 0, label: "L",   azimuthDeg: -40, elevationDeg: 0,   isLFE: false),
-        SpeakerChannel(id: 1, label: "R",   azimuthDeg: 40,  elevationDeg: 0,   isLFE: false),
+        SpeakerChannel(id: 0, label: "L",   azimuthDeg: -90, elevationDeg: 0,   isLFE: false),
+        SpeakerChannel(id: 1, label: "R",   azimuthDeg: 90,  elevationDeg: 0,   isLFE: false),
         SpeakerChannel(id: 2, label: "C",   azimuthDeg: 0,   elevationDeg: 0,   isLFE: false),
         SpeakerChannel(id: 3, label: "SUB", azimuthDeg: 180, elevationDeg: -10, isLFE: true)
     ]
@@ -114,7 +114,7 @@ public final class SpatialAudioEngine: ObservableObject {
             applyClarityEQ()
         }
     }
-    @Published public var soundstageWidth: Float = 1.25 {
+    @Published public var soundstageWidth: Float = 1.0 {
         didSet {
             for (idx, chInfo) in Self.atmos714Channels.enumerated() where !chInfo.isLFE && idx < sourceNodes.count {
                 sourceNodes[idx].position = chInfo.position3D(widthScale: soundstageWidth)
