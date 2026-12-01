@@ -172,23 +172,24 @@ public final class SpatialAudioEngine: ObservableObject {
         )
         environmentNode.listenerVectorOrientation = pitchOnly.toAVAudioVectorOrientation()
 
-        let normTurn = Float(max(-1.0, min(1.0, rawYaw / 50.0))) // +1 = Left, -1 = Right
+        let normTurn = Float(max(-1.0, min(1.0, rawYaw / 45.0))) // +1 = Left, -1 = Right
         let t = abs(normTurn)
+        renderState.turnAmount = t
 
         if sourceNodes.count >= 12 {
-            // 1. Instruments (L, R) converge toward center (0°) & boost cleanly as you turn left/right
-            let frontSpread = 1.0 - 0.85 * t
+            // 1. Instruments (L, R) converge all the way to 0° (dead-center in front of you, played by both channels)
+            let frontSpread = 1.0 - t
             let instGain: Float = 1.0 + 0.45 * t
             sourceNodes[0].position = Self.pointOnSphere(azimuthDeg: -40.0 * soundstageWidth * frontSpread, elevationDeg: 0)
             sourceNodes[1].position = Self.pointOnSphere(azimuthDeg: 40.0 * soundstageWidth * frontSpread, elevationDeg: 0)
             sourceNodes[0].volume = instGain
             sourceNodes[1].volume = instGain
 
-            // 2. Vocals (C) pan to opposite ear & drop low so turns stay instrumental-centric
-            let vocalAzimuth = normTurn * 85.0 // +yaw (Left) -> +85° (Right ear); -yaw (Right) -> -85° (Left ear)
+            // 2. Singer/Vocals (C) pan to the opposite ear (±95°) & fade low
+            let vocalAzimuth = normTurn * 95.0 // +yaw (Left) -> +95° (Right ear); -yaw (Right) -> -95° (Left ear)
             sourceNodes[2].position = Self.pointOnSphere(azimuthDeg: vocalAzimuth, elevationDeg: 0)
             let rearAmount = Float(max(0.0, min(1.0, (abs(rawYaw) - 70.0) / 70.0)))
-            let vocalLevel = max(0.12, 1.0 - 0.88 * t) * (1.0 - 0.45 * rearAmount)
+            let vocalLevel = max(0.14, 1.0 - 0.86 * t) * (1.0 - 0.45 * rearAmount)
             sourceNodes[2].volume = vocalLevel
 
             // 3. Rear is Woofer: turning toward rear emphasizes the rear subwoofer smoothly
@@ -589,6 +590,7 @@ private final class SharedRenderState: @unchecked Sendable {
     var upmixEnabled: Bool = true
     var hasDiscreteSurround: Bool = false
     var surround3DIntensity: Float = 0.75
+    var turnAmount: Float = 0.0
 
     private var lcgState: UInt32 = 0x12345678
     private var envelopePhase: Double = 0
@@ -612,6 +614,7 @@ private final class SharedRenderState: @unchecked Sendable {
         isTestToneActive = false
         testChannel = 0
         hasDiscreteSurround = false
+        turnAmount = 0.0
         envelopePhase = 0
     }
 
@@ -646,7 +649,8 @@ private final class SharedRenderState: @unchecked Sendable {
         ring.readChannel(0, fromStartFrame: startFrame, frameCount: frameCount, into: scratchL)
         ring.readChannel(1, fromStartFrame: startFrame, frameCount: frameCount, into: scratchR)
 
-        let gentleCancel = 0.22 + 0.14 * s3d // subtle width without hollowing out L/R
+        // Reduce cross-cancellation to 0 as you turn so L & R stay in-phase right in front of you
+        let gentleCancel = (0.22 + 0.14 * s3d) * (1.0 - turnAmount)
         let surrGain = 0.45 + 0.45 * s3d
 
         switch chIdx {
