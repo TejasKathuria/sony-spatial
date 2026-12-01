@@ -158,15 +158,9 @@ public final class SpatialAudioEngine: ObservableObject {
         guard isRunning, spatialMode == .headTracked714 else { return }
         let yScale = invertYaw ? -yawSensitivity : yawSensitivity
         let pScale = invertPitch ? -pitchSensitivity : pitchSensitivity
-        let orientation = quaternion.toAVAudioVectorOrientation(
+        environmentNode.listenerVectorOrientation = quaternion.toAVAudioVectorOrientation(
             yawScale: yScale,
             pitchScale: pScale
-        )
-        environmentNode.listenerVectorOrientation = orientation
-        renderState.updateDirectionalFocus(
-            forwardX: orientation.forward.x,
-            forwardZ: orientation.forward.z,
-            widthScale: soundstageWidth
         )
     }
 
@@ -541,12 +535,6 @@ private final class SharedRenderState: @unchecked Sendable {
     var hasDiscreteSurround: Bool = false
     var surround3DIntensity: Float = 0.75
 
-    // Directional head-gaze focus state (updated from head tracker)
-    var focusGain: [Float] = [Float](repeating: 1.0, count: 12)
-    var leftVocalFocus: Float = 0.0   // 0 at center, up to 0.55 when looking left
-    var rightVocalFocus: Float = 0.0  // 0 at center, up to 0.55 when looking right
-    var rearVocalFocus: Float = 0.0   // 0 at center, up to 0.50 when looking rear
-
     private var lcgState: UInt32 = 0x12345678
     private var envelopePhase: Double = 0
 
@@ -570,39 +558,6 @@ private final class SharedRenderState: @unchecked Sendable {
         testChannel = 0
         hasDiscreteSurround = false
         envelopePhase = 0
-        focusGain = [Float](repeating: 1.0, count: 12)
-        leftVocalFocus = 0.0
-        rightVocalFocus = 0.0
-        rearVocalFocus = 0.0
-    }
-
-    @MainActor
-    func updateDirectionalFocus(forwardX: Float, forwardZ: Float, widthScale: Float) {
-        let len = sqrt(forwardX * forwardX + forwardZ * forwardZ)
-        guard len > 1e-4 else { return }
-        let fx = forwardX / len
-        let fz = forwardZ / len
-
-        // Turn amount: fx > 0 means looking Right, fx < 0 means looking Left, fz > 0 means looking Rear
-        rightVocalFocus = max(0.0, fx) * 0.55
-        leftVocalFocus = max(0.0, -fx) * 0.55
-        rearVocalFocus = max(0.0, fz) * 0.50
-
-        for (idx, ch) in SpatialAudioEngine.atmos714Channels.enumerated() where idx < 12 {
-            if ch.isLFE {
-                focusGain[idx] = 1.0
-                continue
-            }
-            let az = max(-175.0, min(175.0, ch.azimuthDeg * widthScale)) * .pi / 180.0
-            let sx = sin(az)
-            let sz = -cos(az)
-            let alignment = fx * sx + fz * sz // -1 (behind gaze) .. +1 (directly gazed at)
-            // When looking straight ahead (fx=0, fz=-1), keep L/R/C balanced around ~1.0;
-            // when turning toward a side or rear, boost gazed channels up to 1.38x and ease opposite side to 0.62x.
-            let turnAmount = max(abs(fx), max(0.0, fz))
-            let targetGain = 1.0 + 0.38 * alignment
-            focusGain[idx] = (1.0 - turnAmount) * 1.0 + turnAmount * max(0.62, min(1.38, targetGain))
-        }
     }
 
     func readHomeTheatreChannel(
@@ -619,76 +574,57 @@ private final class SharedRenderState: @unchecked Sendable {
 
         let s3d = surround3DIntensity
 
-        // When discrete 7.1.4 Dolby Atmos is active, preserve all 12 discrete channels and
-        // apply smooth directional head-gaze focus + vocal presence.
+        // When discrete 7.1.4 Dolby Atmos is active, trust Dolby's discrete separation:
+        // C handles vocals, L/R/Ls/Rs/Lrs/Rrs/Heights handle instruments & ambience naturally.
         if hasDiscreteSurround || !upmixEnabled {
             ring.readChannel(chIdx, fromStartFrame: startFrame, frameCount: frameCount, into: dst)
-            let g = (chIdx < 12 ? focusGain[chIdx] : 1.0)
-            if hasDiscreteSurround && s3d > 0.05 {
-                let extra: Float = (chIdx == 2) ? 1.15 : (chIdx >= 4 ? (1.0 + 0.45 * s3d) : 1.0)
-                let totalGain = g * extra
-                for i in 0..<frameCount { dst[i] *= totalGain }
-            } else if abs(g - 1.0) > 0.01 {
-                for i in 0..<frameCount { dst[i] *= g }
+            if hasDiscreteSurround && s3d > 0.05 && chIdx >= 4 {
+                let gain = 1.0 + 0.30 * s3d
+                for i in 0..<frameCount { dst[i] *= gain }
             }
             return
         }
 
-        // Boom-style 3D Surround + 7.1.4 Home Theatre Matrix Separation with Head-Gaze Focus:
-        // - Looking Center: C carries majority of vocals; L & R carry wide instruments.
-        // - Looking Left/Right/Rear: Focuses the song & vocal presence toward the gazed side/rear.
+        // Gentle Stereo -> 7.1.4 Home Theatre Matrix (sofa acoustics):
+        // Keeps L and R full and rich with instruments (no hollow over-cancellation),
+        // anchors Center vocals at C, and wraps subtle Haas ambience to surrounds/heights.
         ring.readChannel(0, fromStartFrame: startFrame, frameCount: frameCount, into: scratchL)
         ring.readChannel(1, fromStartFrame: startFrame, frameCount: frameCount, into: scratchR)
 
-        let baseCancel = 0.55 + 0.35 * s3d
-        let cancelL = max(0.05, baseCancel - leftVocalFocus)   // looking left lets vocals into L
-        let cancelR = max(0.05, baseCancel - rightVocalFocus)  // looking right lets vocals into R
-        let centerGain = (0.55 + 0.20 * s3d) * focusGain[2]
-        let surrGain = 0.55 + 0.55 * s3d
+        let gentleCancel = 0.22 + 0.14 * s3d // subtle width without hollowing out L/R
+        let surrGain = 0.45 + 0.45 * s3d
 
         switch chIdx {
-        case 0: // L: Instruments left (+ vocals when looking left)
-            let g = focusGain[0]
-            for i in 0..<frameCount { dst[i] = g * (scratchL[i] - cancelL * scratchR[i]) }
-        case 1: // R: Instruments right (+ vocals when looking right)
-            let g = focusGain[1]
-            for i in 0..<frameCount { dst[i] = g * (scratchR[i] - cancelR * scratchL[i]) }
-        case 2: // C: Majority of vocals when looking center
-            for i in 0..<frameCount { dst[i] = centerGain * (scratchL[i] + scratchR[i]) }
-        case 3: // LFE: Punchy mono sub-bass
+        case 0: // L: Full left instruments
+            for i in 0..<frameCount { dst[i] = scratchL[i] - gentleCancel * scratchR[i] }
+        case 1: // R: Full right instruments
+            for i in 0..<frameCount { dst[i] = scratchR[i] - gentleCancel * scratchL[i] }
+        case 2: // C: Balanced center vocals
+            for i in 0..<frameCount { dst[i] = 0.48 * (scratchL[i] + scratchR[i]) }
+        case 3: // LFE: Rear subwoofer bass
             for i in 0..<frameCount { dst[i] = 0.52 * (scratchL[i] + scratchR[i]) }
-        case 4: // Ls: Side Left (+ vocal focus when looking left)
-            let g = focusGain[4] * surrGain
+        case 4: // Ls: Side Left ambience
             let d = max(Int64(0), startFrame - 350)
             ring.readChannel(0, fromStartFrame: d, frameCount: frameCount, into: scratchCh)
             for i in 0..<frameCount {
-                let side = 0.70 * (scratchL[i] - scratchR[i]) + 0.35 * scratchCh[i]
-                let voc = leftVocalFocus * 0.45 * (scratchL[i] + scratchR[i])
-                dst[i] = g * (side + voc)
+                dst[i] = surrGain * (0.65 * (scratchL[i] - scratchR[i]) + 0.35 * scratchCh[i])
             }
-        case 5: // Rs: Side Right (+ vocal focus when looking right)
-            let g = focusGain[5] * surrGain
+        case 5: // Rs: Side Right ambience
             let d = max(Int64(0), startFrame - 350)
             ring.readChannel(1, fromStartFrame: d, frameCount: frameCount, into: scratchCh)
             for i in 0..<frameCount {
-                let side = 0.70 * (scratchR[i] - scratchL[i]) + 0.35 * scratchCh[i]
-                let voc = rightVocalFocus * 0.45 * (scratchL[i] + scratchR[i])
-                dst[i] = g * (side + voc)
+                dst[i] = surrGain * (0.65 * (scratchR[i] - scratchL[i]) + 0.35 * scratchCh[i])
             }
-        case 6: // Lrs: Rear Left (+ vocal focus when looking rear/left)
-            let g = focusGain[6] * surrGain
+        case 6: // Lrs: Rear Left
             let d = max(Int64(0), startFrame - 660)
             ring.readChannel(0, fromStartFrame: d, frameCount: frameCount, into: scratchL)
             ring.readChannel(1, fromStartFrame: d, frameCount: frameCount, into: scratchR)
-            let vMix = max(rearVocalFocus, leftVocalFocus * 0.7) * 0.45
-            for i in 0..<frameCount { dst[i] = g * (0.60 * (scratchL[i] - 0.75 * scratchR[i]) + vMix * (scratchL[i] + scratchR[i])) }
-        case 7: // Rrs: Rear Right (+ vocal focus when looking rear/right)
-            let g = focusGain[7] * surrGain
+            for i in 0..<frameCount { dst[i] = surrGain * 0.55 * (scratchL[i] - 0.65 * scratchR[i]) }
+        case 7: // Rrs: Rear Right
             let d = max(Int64(0), startFrame - 660)
             ring.readChannel(0, fromStartFrame: d, frameCount: frameCount, into: scratchL)
             ring.readChannel(1, fromStartFrame: d, frameCount: frameCount, into: scratchR)
-            let vMix = max(rearVocalFocus, rightVocalFocus * 0.7) * 0.45
-            for i in 0..<frameCount { dst[i] = g * (0.60 * (scratchR[i] - 0.75 * scratchL[i]) + vMix * (scratchL[i] + scratchR[i])) }
+            for i in 0..<frameCount { dst[i] = surrGain * 0.55 * (scratchR[i] - 0.65 * scratchL[i]) }
         case 8: // Ltf: Top Front Left height (11ms Haas delay)
             let d = max(Int64(0), startFrame - 485)
             ring.readChannel(0, fromStartFrame: d, frameCount: frameCount, into: scratchL)
