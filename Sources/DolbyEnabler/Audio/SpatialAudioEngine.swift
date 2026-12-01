@@ -38,10 +38,10 @@ public final class SpatialAudioEngine: ObservableObject {
         }
     }
 
-    /// Clean 3.1 speaker layout: L (-60°), R (+60°), C (0°) + 1 Woofer (SUB, 180°) behind.
+    /// Clean 3.1 speaker layout: L (-90°), R (+90°), C (0°) + 1 Woofer (SUB, 180°) behind.
     public static let atmos714Channels: [SpeakerChannel] = [
-        SpeakerChannel(id: 0, label: "L",   azimuthDeg: -60, elevationDeg: 0,   isLFE: false),
-        SpeakerChannel(id: 1, label: "R",   azimuthDeg: 60,  elevationDeg: 0,   isLFE: false),
+        SpeakerChannel(id: 0, label: "L",   azimuthDeg: -90, elevationDeg: 0,   isLFE: false),
+        SpeakerChannel(id: 1, label: "R",   azimuthDeg: 90,  elevationDeg: 0,   isLFE: false),
         SpeakerChannel(id: 2, label: "C",   azimuthDeg: 0,   elevationDeg: 0,   isLFE: false),
         SpeakerChannel(id: 3, label: "SUB", azimuthDeg: 180, elevationDeg: -10, isLFE: true)
     ]
