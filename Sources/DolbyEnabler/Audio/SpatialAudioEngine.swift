@@ -161,14 +161,11 @@ public final class SpatialAudioEngine: ObservableObject {
         let rawYaw = euler.yaw * (invertYaw ? -yawSensitivity : yawSensitivity)
         let rawPitch = euler.pitch * (invertPitch ? -pitchSensitivity : pitchSensitivity)
 
-        // Apply Pitch/Roll to listener; handle Yaw via exact sofa-focus speaker panning:
-        // - Center (yaw ≈ 0): C vocals in center (1.0), L/R instruments wide (±40°)
-        // - Face Left (+yaw): L/R instruments converge to center, C vocals pan Right & fade low
-        // - Face Right (-yaw): L/R instruments converge to center, C vocals pan Left & fade low
+        // Keep listener level (no roll tilt) and handle head-turn focus cleanly
         let pitchOnly = Quaternion.fromEulerRadians(
             yaw: 0,
             pitch: rawPitch * .pi / 180.0,
-            roll: euler.roll * .pi / 180.0
+            roll: 0
         )
         environmentNode.listenerVectorOrientation = pitchOnly.toAVAudioVectorOrientation()
 
@@ -177,33 +174,34 @@ public final class SpatialAudioEngine: ObservableObject {
         renderState.turnAmount = t
 
         if sourceNodes.count >= 12 {
-            // 1. ALL instrument channels converge to 0° (dead-center in front of you, played by BOTH L & R)
-            //    with symmetric gain so looking Right behaves identically to looking Left.
-            let spread = 1.0 - t
-            let instGain: Float = 1.0 + 0.45 * t
+            // 1. Front instruments (L, R) focus toward front-center while keeping minimum ±14° separation
+            //    so L & R never stack on the exact same coordinate or phase-cancel.
+            let frontSpread = max(0.28, 1.0 - 0.72 * t)
+            let instGain: Float = 1.0 + 0.40 * t
 
-            sourceNodes[0].position = Self.pointOnSphere(azimuthDeg: -40.0 * soundstageWidth * spread, elevationDeg: 0)
-            sourceNodes[1].position = Self.pointOnSphere(azimuthDeg: 40.0 * soundstageWidth * spread, elevationDeg: 0)
+            sourceNodes[0].position = Self.pointOnSphere(azimuthDeg: -40.0 * soundstageWidth * frontSpread, elevationDeg: 0)
+            sourceNodes[1].position = Self.pointOnSphere(azimuthDeg: 40.0 * soundstageWidth * frontSpread, elevationDeg: 0)
             sourceNodes[0].volume = instGain
             sourceNodes[1].volume = instGain
 
-            // 2. Singer/Vocals (C) pan to the opposite ear (±95°) & fade low
-            let vocalAzimuth = normTurn * 95.0 // +yaw (Left) -> +95° (Right ear); -yaw (Right) -> -95° (Left ear)
+            // 2. Singer/Vocals (C) pan to the opposite ear (±85°) & fade low
+            let vocalAzimuth = normTurn * 85.0 // +yaw (Left) -> +85° (Right ear); -yaw (Right) -> -85° (Left ear)
             sourceNodes[2].position = Self.pointOnSphere(azimuthDeg: vocalAzimuth, elevationDeg: 0)
             let rearAmount = Float(max(0.0, min(1.0, (abs(rawYaw) - 70.0) / 70.0)))
-            let vocalLevel = max(0.14, 1.0 - 0.86 * t) * (1.0 - 0.45 * rearAmount)
+            let vocalLevel = max(0.15, 1.0 - 0.85 * t) * (1.0 - 0.45 * rearAmount)
             sourceNodes[2].volume = vocalLevel
 
             // 3. Rear is Woofer: turning toward rear emphasizes the rear subwoofer smoothly
             sourceNodes[3].volume = 0.85 * lfeBoost * (1.0 + 0.85 * rearAmount)
 
-            // 4. Surrounds & heights also converge symmetrically to 0° (played by BOTH L & R in front of you)
-            let surrTurnGain = 1.10 * surroundBoost * (1.0 + 0.35 * t)
+            // 4. Surrounds & heights keep minimum 0.35 spread so Ls (L-R) and Rs (R-L) NEVER phase-cancel!
+            let surrSpread = max(0.35, 1.0 - 0.65 * t)
+            let surrTurnGain = 1.10 * surroundBoost * (1.0 + 0.30 * t)
             for idx in 4..<12 {
                 let ch = Self.atmos714Channels[idx]
                 sourceNodes[idx].position = Self.pointOnSphere(
-                    azimuthDeg: ch.azimuthDeg * soundstageWidth * spread,
-                    elevationDeg: ch.elevationDeg * (1.0 - 0.5 * t)
+                    azimuthDeg: ch.azimuthDeg * soundstageWidth * surrSpread,
+                    elevationDeg: ch.elevationDeg * (1.0 - 0.4 * t)
                 )
                 sourceNodes[idx].volume = surrTurnGain
             }
