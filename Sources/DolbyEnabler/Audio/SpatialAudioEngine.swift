@@ -38,10 +38,10 @@ public final class SpatialAudioEngine: ObservableObject {
         }
     }
 
-    /// Clean 3.1 speaker layout: L (-90°), R (+90°), C (0°) + 1 Woofer (SUB, 180°) behind.
+    /// Clean 3.1 speaker layout: L (-60°), R (+60°), C (0°) + 1 Woofer (SUB, 180°) behind.
     public static let atmos714Channels: [SpeakerChannel] = [
-        SpeakerChannel(id: 0, label: "L",   azimuthDeg: -90, elevationDeg: 0,   isLFE: false),
-        SpeakerChannel(id: 1, label: "R",   azimuthDeg: 90,  elevationDeg: 0,   isLFE: false),
+        SpeakerChannel(id: 0, label: "L",   azimuthDeg: -60, elevationDeg: 0,   isLFE: false),
+        SpeakerChannel(id: 1, label: "R",   azimuthDeg: 60,  elevationDeg: 0,   isLFE: false),
         SpeakerChannel(id: 2, label: "C",   azimuthDeg: 0,   elevationDeg: 0,   isLFE: false),
         SpeakerChannel(id: 3, label: "SUB", azimuthDeg: 180, elevationDeg: -10, isLFE: true)
     ]
@@ -537,15 +537,21 @@ private final class SharedRenderState: @unchecked Sendable {
     private let scratchL = UnsafeMutablePointer<Float>.allocate(capacity: 4096)
     private let scratchR = UnsafeMutablePointer<Float>.allocate(capacity: 4096)
     private let scratchCh = UnsafeMutablePointer<Float>.allocate(capacity: 4096)
+    private let scratchVocal = UnsafeMutablePointer<Float>.allocate(capacity: 4096)
+    private var lastPreparedSampleTime: Float64 = -1
+    private var hpZ1: Float = 0, hpZ2: Float = 0
+    private var lpZ1: Float = 0, lpZ2: Float = 0
 
     deinit {
         scratchL.deallocate()
         scratchR.deallocate()
         scratchCh.deallocate()
+        scratchVocal.deallocate()
     }
 
     func reset(channelCount: Int) {
         lastSampleTime = -1
+        lastPreparedSampleTime = -1
         currentReadStartFrame = -1
         activeInputChannels = channelCount
         isTestToneActive = false
@@ -553,6 +559,8 @@ private final class SharedRenderState: @unchecked Sendable {
         hasDiscreteSurround = false
         turnAmount = 0.0
         envelopePhase = 0
+        hpZ1 = 0; hpZ2 = 0
+        lpZ1 = 0; lpZ2 = 0
     }
 
     func readHomeTheatreChannel(
@@ -584,22 +592,46 @@ private final class SharedRenderState: @unchecked Sendable {
             return
         }
 
-        // Clean 3.1 Separation for Stereo tracks:
-        // - L (0) & R (1): instruments
-        // - C (2): vocals
-        // - SUB (3): rear woofer bass
-        ring.readChannel(0, fromStartFrame: startFrame, frameCount: frameCount, into: scratchL)
-        ring.readChannel(1, fromStartFrame: startFrame, frameCount: frameCount, into: scratchR)
+        // Clean 3.1 Vocal-Band Mid/Side Separation:
+        // - Extracts 280 Hz – 4500 Hz center-panned vocals into scratchVocal -> Center (C)
+        // - Subtracts vocal band from L and R -> L & R play ONLY instruments (bass, guitars, synths, cymbals)
+        // - SUB (3) -> Rear woofer (< 85 Hz bass)
+        if lastPreparedSampleTime != lastSampleTime {
+            lastPreparedSampleTime = lastSampleTime
+            ring.readChannel(0, fromStartFrame: startFrame, frameCount: frameCount, into: scratchL)
+            ring.readChannel(1, fromStartFrame: startFrame, frameCount: frameCount, into: scratchR)
 
-        let instCancel: Float = 0.45 + 0.25 * s3d
+            // 2nd-order Butterworth HPF (280 Hz @ 44.1 kHz) + LPF (4500 Hz @ 44.1 kHz)
+            // HPF 280 Hz, Q=0.7071
+            let hpB0: Float = 0.97219, hpB1: Float = -1.94438, hpB2: Float = 0.97219
+            let hpA1: Float = -1.94361, hpA2: Float = 0.94516
+            // LPF 4500 Hz, Q=0.7071
+            let lpB0: Float = 0.067455, lpB1: Float = 0.13491, lpB2: Float = 0.067455
+            let lpA1: Float = -1.14298, lpA2: Float = 0.41280
+
+            for i in 0..<frameCount {
+                let mid = 0.5 * (scratchL[i] + scratchR[i])
+                // High-pass 280 Hz
+                let hpOut = hpB0 * mid + hpZ1
+                hpZ1 = hpB1 * mid - hpA1 * hpOut + hpZ2
+                hpZ2 = hpB2 * mid - hpA2 * hpOut
+                // Low-pass 4500 Hz
+                let lpOut = lpB0 * hpOut + lpZ1
+                lpZ1 = lpB1 * hpOut - lpA1 * lpOut + lpZ2
+                lpZ2 = lpB2 * hpOut - lpA2 * lpOut
+                scratchVocal[i] = lpOut
+            }
+        }
+
+        let vocalRemove: Float = 0.85
 
         switch chIdx {
-        case 0: // L: Left instruments
-            for i in 0..<frameCount { dst[i] = scratchL[i] - instCancel * scratchR[i] }
-        case 1: // R: Right instruments
-            for i in 0..<frameCount { dst[i] = scratchR[i] - instCancel * scratchL[i] }
-        case 2: // C: Center vocals
-            for i in 0..<frameCount { dst[i] = 0.58 * (scratchL[i] + scratchR[i]) }
+        case 0: // L: Left instruments (center vocal band removed)
+            for i in 0..<frameCount { dst[i] = scratchL[i] - vocalRemove * scratchVocal[i] }
+        case 1: // R: Right instruments (center vocal band removed)
+            for i in 0..<frameCount { dst[i] = scratchR[i] - vocalRemove * scratchVocal[i] }
+        case 2: // C: Center vocals only (280 Hz - 4500 Hz)
+            for i in 0..<frameCount { dst[i] = 1.15 * scratchVocal[i] }
         case 3: // SUB: Rear woofer bass
             for i in 0..<frameCount { dst[i] = 0.65 * (scratchL[i] + scratchR[i]) }
         default:
