@@ -156,11 +156,55 @@ public final class SpatialAudioEngine: ObservableObject {
 
     public func updateHeadOrientation(_ quaternion: Quaternion) {
         guard isRunning, spatialMode == .headTracked714 else { return }
-        let yScale = invertYaw ? -yawSensitivity : yawSensitivity
-        let pScale = invertPitch ? -pitchSensitivity : pitchSensitivity
-        environmentNode.listenerVectorOrientation = quaternion.toAVAudioVectorOrientation(
-            yawScale: yScale,
-            pitchScale: pScale
+        let euler = quaternion.toEulerDegrees()
+        let rawYaw = euler.yaw * (invertYaw ? -yawSensitivity : yawSensitivity)
+        let rawPitch = euler.pitch * (invertPitch ? -pitchSensitivity : pitchSensitivity)
+
+        // Apply Pitch/Roll to listener; handle Yaw via exact sofa-focus speaker panning:
+        // - Center (yaw ≈ 0): C vocals in center (1.0), L/R instruments wide (±40°)
+        // - Face Left (+yaw): L/R instruments converge to center, C vocals pan Right & fade low
+        // - Face Right (-yaw): L/R instruments converge to center, C vocals pan Left & fade low
+        let pitchOnly = Quaternion.fromEulerRadians(
+            yaw: 0,
+            pitch: rawPitch * .pi / 180.0,
+            roll: euler.roll * .pi / 180.0
+        )
+        environmentNode.listenerVectorOrientation = pitchOnly.toAVAudioVectorOrientation()
+
+        let normTurn = Float(max(-1.0, min(1.0, rawYaw / 50.0))) // +1 = Left, -1 = Right
+        let t = abs(normTurn)
+
+        if sourceNodes.count >= 12 {
+            // 1. Instruments (L, R) converge toward center (0°) as you turn left/right
+            let frontSpread = 1.0 - 0.85 * t
+            sourceNodes[0].position = Self.pointOnSphere(azimuthDeg: -40.0 * soundstageWidth * frontSpread, elevationDeg: 0)
+            sourceNodes[1].position = Self.pointOnSphere(azimuthDeg: 40.0 * soundstageWidth * frontSpread, elevationDeg: 0)
+
+            // 2. Vocals (C) pan to opposite ear (Right when facing Left, Left when facing Right) & fade low
+            let vocalAzimuth = normTurn * 85.0 // +yaw (Left) -> +85° (Right ear); -yaw (Right) -> -85° (Left ear)
+            sourceNodes[2].position = Self.pointOnSphere(azimuthDeg: vocalAzimuth, elevationDeg: 0)
+            sourceNodes[2].volume = max(0.32, 1.0 - 0.65 * t)
+
+            // 3. Surrounds & heights gently center their instruments while staying enveloping
+            let surrSpread = 1.0 - 0.45 * t
+            for idx in 4..<12 {
+                let ch = Self.atmos714Channels[idx]
+                sourceNodes[idx].position = Self.pointOnSphere(
+                    azimuthDeg: ch.azimuthDeg * soundstageWidth * surrSpread,
+                    elevationDeg: ch.elevationDeg
+                )
+            }
+        }
+    }
+
+    private static func pointOnSphere(azimuthDeg: Float, elevationDeg: Float) -> AVAudio3DPoint {
+        let r: Float = 2.0
+        let az = max(-175.0, min(175.0, azimuthDeg)) * .pi / 180.0
+        let el = elevationDeg * .pi / 180.0
+        return AVAudio3DPoint(
+            x: r * cos(el) * sin(az),
+            y: r * sin(el),
+            z: -r * cos(el) * cos(az)
         )
     }
 
