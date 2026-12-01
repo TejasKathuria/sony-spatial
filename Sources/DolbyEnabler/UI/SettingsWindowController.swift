@@ -23,12 +23,12 @@ public final class SettingsWindowController: NSWindowController {
 
     // Sound & 3D Dials
     private let modeSegmented = NSSegmentedControl(labels: ["Head-Tracked 7.1.4", "Fixed 7.1.4", "Stereo Bypass"], trackingMode: .selectOne, target: nil, action: nil)
-    private let lfeSlider = NSSlider(value: 1.15, minValue: 0.0, maxValue: 2.0, target: nil, action: nil)
-    private let surroundSlider = NSSlider(value: 1.15, minValue: 0.5, maxValue: 2.0, target: nil, action: nil)
-    private let widthSlider = NSSlider(value: 1.0, minValue: 0.5, maxValue: 1.3, target: nil, action: nil)
-    private let claritySlider = NSSlider(value: 0.65, minValue: 0.0, maxValue: 1.0, target: nil, action: nil)
-    private let surround3DSlider = NSSlider(value: 0.75, minValue: 0.0, maxValue: 1.0, target: nil, action: nil)
-    private let roomSlider = NSSlider(value: -24.0, minValue: -40.0, maxValue: -6.0, target: nil, action: nil)
+    private let lfeSlider = NSSlider(value: 1.42, minValue: 0.0, maxValue: 2.0, target: nil, action: nil)
+    private let surroundSlider = NSSlider(value: 1.72, minValue: 0.5, maxValue: 2.0, target: nil, action: nil)
+    private let widthSlider = NSSlider(value: 1.16, minValue: 0.5, maxValue: 1.3, target: nil, action: nil)
+    private let claritySlider = NSSlider(value: 0.82, minValue: 0.0, maxValue: 1.0, target: nil, action: nil)
+    private let surround3DSlider = NSSlider(value: 0.83, minValue: 0.0, maxValue: 1.0, target: nil, action: nil)
+    private let roomSlider = NSSlider(value: -12.0, minValue: -40.0, maxValue: -6.0, target: nil, action: nil)
     private let upmixCheckbox = NSButton(checkboxWithTitle: "Home Theatre 7.1.4 Upmix (for Stereo tracks)", target: nil, action: nil)
 
     // Head Tracking

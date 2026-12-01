@@ -84,21 +84,21 @@ public final class SpatialAudioEngine: ObservableObject {
             audioEngine.mainMixerNode.outputVolume = isMuted ? 0.0 : 1.0
         }
     }
-    @Published public var lfeBoost: Float = 1.15 {
+    @Published public var lfeBoost: Float = 1.42 {
         didSet {
             if sourceNodes.count > 3 {
                 sourceNodes[3].volume = 0.85 * lfeBoost
             }
         }
     }
-    @Published public var surroundBoost: Float = 1.15 {
+    @Published public var surroundBoost: Float = 1.72 {
         didSet {
             for idx in 4..<sourceNodes.count {
                 sourceNodes[idx].volume = 1.35 * surroundBoost
             }
         }
     }
-    @Published public var roomDepthDB: Float = -24.0 {
+    @Published public var roomDepthDB: Float = -12.0 {
         didSet {
             environmentNode.reverbParameters.enable = roomDepthDB > -39.0
             environmentNode.reverbParameters.level = roomDepthDB
@@ -109,20 +109,20 @@ public final class SpatialAudioEngine: ObservableObject {
             renderState.upmixEnabled = homeTheatreUpmixEnabled
         }
     }
-    @Published public var surround3DIntensity: Float = 0.75 {
+    @Published public var surround3DIntensity: Float = 0.83 {
         didSet {
             renderState.surround3DIntensity = surround3DIntensity
             applyClarityEQ()
         }
     }
-    @Published public var soundstageWidth: Float = 1.0 {
+    @Published public var soundstageWidth: Float = 1.16 {
         didSet {
             for (idx, chInfo) in Self.atmos714Channels.enumerated() where !chInfo.isLFE && idx < sourceNodes.count {
                 sourceNodes[idx].position = chInfo.position3D(widthScale: soundstageWidth)
             }
         }
     }
-    @Published public var clarityAmount: Float = 0.65 {
+    @Published public var clarityAmount: Float = 0.82 {
         didSet {
             applyClarityEQ()
         }
