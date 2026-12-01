@@ -48,7 +48,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupMainMenu()
         setupStatusBarItem()
 
-        // Show layman setup guide on first launch or if the 7.1.4 driver is not installed yet
         let completed = UserDefaults.standard.bool(forKey: "hasCompletedOnboarding")
         if !completed || !deviceManager.isDriverInstalled {
             showSetupGuide()

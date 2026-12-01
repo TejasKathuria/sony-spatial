@@ -11,7 +11,6 @@ public final class SettingsWindowController: NSWindowController {
 
     private var cancellables = Set<AnyCancellable>()
 
-    // Devices & Driver
     private let btStatusLabel = NSTextField(labelWithString: "Checking Bluetooth…")
     private let btConnectButton = NSButton(title: "Connect", target: nil, action: nil)
     public let outputPopup = NSPopUpButton()
@@ -21,7 +20,6 @@ public final class SettingsWindowController: NSWindowController {
     public let autoSwitchCheckbox = NSButton(checkboxWithTitle: "Auto-switch macOS output to 7.1.4 while active", target: nil, action: nil)
     private let levelLabel = NSTextField(labelWithString: "Input: -∞ dB | Output: -∞ dB")
 
-    // Sound & 3D Dials
     private let modeSegmented = NSSegmentedControl(labels: ["Head-Tracked 7.1.4", "Fixed 7.1.4", "Stereo Bypass"], trackingMode: .selectOne, target: nil, action: nil)
     private let lfeSlider = NSSlider(value: 1.42, minValue: 0.0, maxValue: 2.0, target: nil, action: nil)
     private let surroundSlider = NSSlider(value: 1.72, minValue: 0.5, maxValue: 2.0, target: nil, action: nil)
@@ -31,7 +29,6 @@ public final class SettingsWindowController: NSWindowController {
     private let roomSlider = NSSlider(value: -12.0, minValue: -40.0, maxValue: -6.0, target: nil, action: nil)
     private let upmixCheckbox = NSButton(checkboxWithTitle: "Home Theatre 7.1.4 Upmix (for Stereo tracks)", target: nil, action: nil)
 
-    // Head Tracking
     private let smoothingSlider = NSSlider(value: 0.35, minValue: 0.1, maxValue: 0.95, target: nil, action: nil)
     private let yawScaleSlider = NSSlider(value: 1.0, minValue: 0.5, maxValue: 2.0, target: nil, action: nil)
     private let invertYawCheckbox = NSButton(checkboxWithTitle: "Invert Yaw", target: nil, action: nil)
@@ -91,7 +88,6 @@ public final class SettingsWindowController: NSWindowController {
             root.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
         ])
 
-        // 1. Sound & 3D Surround Dials
         let soundBox = makeBox(title: "Sound & 3D Surround Dials")
         let soundStack = NSStackView()
         soundStack.orientation = .vertical
@@ -121,7 +117,6 @@ public final class SettingsWindowController: NSWindowController {
         setBoxContent(soundBox, view: soundStack)
         root.addArrangedSubview(soundBox)
 
-        // 2. Head Tracking Dials
         let trackBox = makeBox(title: "Head Tracking & Sensor Telemetry")
         let trackStack = NSStackView()
         trackStack.orientation = .vertical
@@ -150,7 +145,6 @@ public final class SettingsWindowController: NSWindowController {
         setBoxContent(trackBox, view: trackStack)
         root.addArrangedSubview(trackBox)
 
-        // 3. Devices, Driver & Levels
         let devBox = makeBox(title: "Devices, Driver & Audio Levels")
         let devStack = NSStackView()
         devStack.orientation = .vertical

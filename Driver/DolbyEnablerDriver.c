@@ -1,8 +1,3 @@
-//
-//  DolbyEnablerDriver.c
-//  CoreAudio AudioServerPlugIn virtual 12-channel (7.1.4 Dolby Atmos) loopback driver.
-//
-
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <mach/mach_time.h>
@@ -14,7 +9,6 @@
 
 #pragma mark - Constants & Object IDs
 
-// Factory UUID: 7E6A3E10-9D2B-4F8C-A1B2-C3D4E5F60714
 #define kPlugIn_BundleID        "com.dolbyenabler.audio.driver"
 #define kDevice_UID             "DolbyEnabler_714_Spatial_UID"
 #define kDevice_ModelUID        "DolbyEnabler_714_Model_UID"
@@ -23,11 +17,11 @@
 
 #define kNumChannels            12
 #define kDefaultSampleRate      48000.0
-#define kRingBufferFrames       16384   // ~341ms at 48kHz (power of 2)
+#define kRingBufferFrames       16384
 #define kZeroTimeStampPeriod    512
 
 enum {
-    kObjectID_PlugIn            = kAudioObjectPlugInObject, // 1
+    kObjectID_PlugIn            = kAudioObjectPlugInObject,
     kObjectID_Device            = 2,
     kObjectID_Stream_Input      = 3,
     kObjectID_Stream_Output     = 4,
@@ -50,7 +44,6 @@ static UInt64                   gDevice_AnchorHostTime = 0;
 static Float32                  gVolume_Output = 1.0f;
 static UInt32                   gMute_Output = 0;
 
-// Lock-free-friendly ring buffer protected by atomic write/read frame counters
 static Float32                  gRingBuffer[kRingBufferFrames * kNumChannels];
 static _Atomic UInt64           gRingWriteFrame = 0;
 static _Atomic UInt64           gRingReadFrame = 0;
@@ -895,7 +888,7 @@ static OSStatus PlugIn_DoIOOperation(AudioServerPlugInDriverRef inDriver, AudioO
         UInt64 w = atomic_load(&gRingWriteFrame);
         UInt64 r = atomic_load(&gRingReadFrame);
         if (w < r + inIOBufferFrameSize) {
-            // Not enough new data written yet; output silence
+
             memset(samples, 0, sizeof(Float32) * inIOBufferFrameSize * kNumChannels);
             return noErr;
         }

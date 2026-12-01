@@ -2,8 +2,6 @@ import Foundation
 import IOKit
 import IOKit.hid
 
-/// Discovers and reads real-time head orientation from Sony WH-1000XM5 (and compatible
-/// Android Head Tracker HID protocol headphones) over macOS IOHIDManager.
 @MainActor
 public final class HeadTrackerHID: ObservableObject {
     public enum ConnectionState: String, Sendable {
@@ -23,10 +21,9 @@ public final class HeadTrackerHID: ObservableObject {
     @Published public private(set) var rollDegrees: Double = 0.0
     @Published public private(set) var statusMessage: String = "Pair & connect your Sony WH-1000XM5 via Bluetooth."
 
-    /// Callback invoked on main actor / audio update whenever a new smoothed quaternion is ready.
     public var onOrientationUpdate: (@Sendable (Quaternion) -> Void)?
 
-    public var smoothingFactor: Double = 0.35 // 0 = no smoothing, higher = snappier
+    public var smoothingFactor: Double = 0.35
 
     private var hidManager: IOHIDManager?
     private var activeDevice: IOHIDDevice?
@@ -41,7 +38,6 @@ public final class HeadTrackerHID: ObservableObject {
     private var packetsSinceLastRateCheck: UInt64 = 0
     private var lastDiscontinuity: UInt8 = 0
 
-    // Android Head Tracker HID Usage Page (0x20 = Sensors) & Usage (0xE1 = Other: Custom)
     private let kSensorUsagePage: Int = 0x20
     private let kCustomSensorUsage: Int = 0xE1
 
@@ -56,7 +52,6 @@ public final class HeadTrackerHID: ObservableObject {
     public func startMonitoring() {
         guard hidManager == nil else { return }
 
-        // Request macOS Input Monitoring permission if not yet granted
         let access = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)
         if access != kIOHIDAccessTypeGranted {
             IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
@@ -65,7 +60,6 @@ public final class HeadTrackerHID: ObservableObject {
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         hidManager = manager
 
-        // Match Sensors Page (0x20) Custom Sensor (0xE1), or any Sony (0x054C) HID device
         let matching: [[String: Any]] = [
             [
                 kIOHIDDeviceUsagePageKey: kSensorUsagePage,
@@ -119,7 +113,6 @@ public final class HeadTrackerHID: ObservableObject {
         sampleRateHz = 0
     }
 
-    /// Sets the current head pose as forward (0, 0, 0).
     public func recenter() {
         referenceQuaternion = rawQuaternion
         smoothedQuaternion = .identity
@@ -133,7 +126,6 @@ public final class HeadTrackerHID: ObservableObject {
         let product = (IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String) ?? "Head Tracker HID"
         let vendorID = (IOHIDDeviceGetProperty(device, kIOHIDVendorIDKey as CFString) as? Int) ?? 0
 
-        // Open the HID device
         let openRet = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
         guard openRet == kIOReturnSuccess else {
             state = .error
@@ -146,7 +138,6 @@ public final class HeadTrackerHID: ObservableObject {
         state = .waitingForAudio
         statusMessage = "Found \(product) (VID 0x\(String(vendorID, radix: 16))). Enabling head-tracking sensor..."
 
-        // Read Feature Report 2 to check #AndroidHeadTracker# identifier if supported
         var idReport = [UInt8](repeating: 0, count: 64)
         var idLen = idReport.count
         if IOHIDDeviceGetReport(device, kIOHIDReportTypeFeature, 2, &idReport, &idLen) == kIOReturnSuccess, idLen > 1 {
@@ -156,16 +147,14 @@ public final class HeadTrackerHID: ObservableObject {
             }
         }
 
-        // Write Feature Report 1: [0x01, 0x03] -> Enable full-power head tracking reporting
         let enableBytes: [UInt8] = [0x01, 0x03]
         let setRet = IOHIDDeviceSetReport(device, kIOHIDReportTypeFeature, 1, enableBytes, enableBytes.count)
         if setRet != kIOReturnSuccess {
-            // Some firmwares use 1-byte payload without report ID prefix in SetReport
+
             let fallback: [UInt8] = [0x03]
             _ = IOHIDDeviceSetReport(device, kIOHIDReportTypeFeature, 1, fallback, fallback.count)
         }
 
-        // Register Input Report callback using persistent heap buffer
         let context = Unmanaged.passUnretained(self).toOpaque()
         IOHIDDeviceRegisterInputReportCallback(
             device,
@@ -195,11 +184,7 @@ public final class HeadTrackerHID: ObservableObject {
     }
 
     private func handleInputReport(reportID: UInt32, data: Data) {
-        // Android Head Tracker Input Report:
-        // Byte 0: Report ID (optional depending on whether IOKit includes it)
-        // 6 bytes: rx, ry, rz (int16 LE, +-32767 = +-pi rad)
-        // 6 bytes: gx, gy, gz (int16 LE, +-32767 = +-32 rad/s)
-        // 1 byte: discontinuity counter (uint8)
+
         let offset: Int
         if data.count >= 14 && (data[0] == 0x01 || UInt32(data[0]) == reportID) {
             offset = 1
@@ -226,7 +211,7 @@ public final class HeadTrackerHID: ObservableObject {
         if data.count > offset + 12 {
             let disc = data[offset + 12]
             if packetCount > 0 && disc != lastDiscontinuity {
-                // Firmware reset its reference frame; re-anchor smoothly
+
                 referenceQuaternion = q
             }
             lastDiscontinuity = disc

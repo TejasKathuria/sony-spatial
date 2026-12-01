@@ -118,7 +118,7 @@ public final class AudioDeviceManager: ObservableObject {
     }
 
     public func getOutputVolume(_ deviceID: AudioDeviceID) -> Float {
-        // Try virtual main volume first (works on Bluetooth A2DP headphones like WH-1000XM5)
+
         var vol: Float32 = 0.75
         var size = UInt32(MemoryLayout<Float32>.size)
         var vAddr = AudioObjectPropertyAddress(
@@ -129,7 +129,7 @@ public final class AudioDeviceManager: ObservableObject {
         if AudioObjectGetPropertyData(deviceID, &vAddr, 0, nil, &size, &vol) == noErr {
             return vol
         }
-        // Fallback: channel 1 scalar volume
+
         var chAddr = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyVolumeScalar,
             mScope: kAudioDevicePropertyScopeOutput,

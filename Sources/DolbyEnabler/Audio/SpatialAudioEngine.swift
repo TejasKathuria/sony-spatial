@@ -4,10 +4,6 @@ import AVFAudio
 import CoreAudio
 import AudioToolbox
 
-/// 7.1.4 Dolby Atmos channel layout & real-time HRTF spatialization engine.
-/// Captures 12-channel audio from the virtual 7.1.4 driver, spatializes 11 channels
-/// using AVAudioEnvironmentNode (.HRTF) with live WH-1000XM5 head tracking,
-/// and outputs binaural stereo directly to the WH-1000XM5 headphones.
 @MainActor
 public final class SpatialAudioEngine: ObservableObject {
     public enum SpatialMode: String, CaseIterable, Identifiable, Sendable {
@@ -26,7 +22,6 @@ public final class SpatialAudioEngine: ObservableObject {
         public let distance: Float
         public let isLFE: Bool
 
-        /// Position on a virtual sphere in Apple audio space (+X Right, +Y Up, -Z Forward).
         public func position3D(widthScale: Float = 1.0) -> AVAudio3DPoint {
             let r: Float = distance
             let scaledAz = max(-175.0, min(175.0, azimuthDeg * widthScale))
@@ -39,7 +34,6 @@ public final class SpatialAudioEngine: ObservableObject {
         }
     }
 
-    /// Clean 3.1 speaker layout: L (-90°), R (+90°), closer C (0°, 1.2m) + 1 Woofer (SUB, 180°) behind.
     public static let atmos714Channels: [SpeakerChannel] = [
         SpeakerChannel(id: 0, label: "L",   azimuthDeg: -90, elevationDeg: 0,   distance: 2.0, isLFE: false),
         SpeakerChannel(id: 1, label: "R",   azimuthDeg: 90,  elevationDeg: 0,   distance: 2.0, isLFE: false),
@@ -75,7 +69,7 @@ public final class SpatialAudioEngine: ObservableObject {
 
     @Published public var masterVolume: Float = 1.0 {
         didSet {
-            // Keep internal DSP at unity gain (1.0) so it never clips; hardware volume is set on XM5
+
             audioEngine.mainMixerNode.outputVolume = isMuted ? 0.0 : 1.0
         }
     }
@@ -140,7 +134,6 @@ public final class SpatialAudioEngine: ObservableObject {
     private var inputIOProcID: AudioDeviceIOProcID?
     private var previousSystemOutputID: AudioDeviceID?
 
-    // Shared render state for the 12 source nodes within a single audio render cycle
     private let renderState = SharedRenderState()
 
     private var testTimer: Timer?
@@ -177,7 +170,6 @@ public final class SpatialAudioEngine: ObservableObject {
         stop()
         lastError = nil
 
-        // Ensure macOS Microphone / Audio Input TCC permission is granted BEFORE creating IOProc
         let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         if micStatus == .notDetermined {
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
@@ -210,8 +202,6 @@ public final class SpatialAudioEngine: ObservableObject {
         ringBuffer.reset()
         renderState.reset(channelCount: activeInputChannels)
 
-        // Switch macOS default output FIRST so AVAudioEngine doesn't get disrupted
-        // by a default-device-change notification after it starts.
         if switchSystemDefaultOutput {
             let currentDefault = deviceManager.getDefaultOutputDeviceID()
             if currentDefault != inputDevice.id {
@@ -220,7 +210,6 @@ public final class SpatialAudioEngine: ObservableObject {
             }
         }
 
-        // Rebuild AVAudioEngine graph
         audioEngine = AVAudioEngine()
         environmentNode = AVAudioEnvironmentNode()
         clarityEQ = AVAudioUnitEQ(numberOfBands: 4)
@@ -228,7 +217,6 @@ public final class SpatialAudioEngine: ObservableObject {
         vocalEQ = AVAudioUnitEQ(numberOfBands: 2)
         sourceNodes.removeAll()
 
-        // Route AVAudioEngine output directly to the selected headphones (WH-1000XM5)
         if let audioUnit = audioEngine.outputNode.audioUnit {
             var outID = outputDevice.id
             let status = AudioUnitSetProperty(
@@ -278,8 +266,6 @@ public final class SpatialAudioEngine: ObservableObject {
                 guard let dst = abl[0].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
                 let count = Int(frameCount)
 
-                // Whichever channel is pulled first for this audio render cycle (sampleTime)
-                // coordinates the ring buffer read cursor for all 12 channels.
                 let sampleTime = timestamp.pointee.mSampleTime
                 if sampleTime != rState.lastSampleTime {
                     rState.lastSampleTime = sampleTime
@@ -320,13 +306,12 @@ public final class SpatialAudioEngine: ObservableObject {
             sourceNodes.append(node)
 
             if chInfo.isLFE {
-                // Route single rear Subwoofer through an 85 Hz low-pass crossover into environmentNode
-                // positioned behind the listener (180°) so bass genuinely comes from the back.
+
                 audioEngine.connect(node, to: subwooferLPF, format: monoFormat)
                 audioEngine.connect(subwooferLPF, to: environmentNode, format: monoFormat)
                 node.volume = 1.25 * lfeBoost
             } else if chIdx == 2 {
-                // Route Center (Vocal) through clean vocal-band EQ (180 Hz - 7.5 kHz) into environmentNode
+
                 audioEngine.connect(node, to: vocalEQ, format: monoFormat)
                 audioEngine.connect(vocalEQ, to: environmentNode, format: monoFormat)
                 node.renderingAlgorithm = .HRTFHQ
@@ -344,7 +329,6 @@ public final class SpatialAudioEngine: ObservableObject {
         audioEngine.connect(clarityEQ, to: audioEngine.mainMixerNode, format: stereoFormat)
         audioEngine.mainMixerNode.outputVolume = isMuted ? 0.0 : 1.0
 
-        // Monitor live output peak from mainMixerNode
         audioEngine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buf, _ in
             guard let ch0 = buf.floatChannelData?[0] else { return }
             var peak: Float = 0
@@ -369,7 +353,6 @@ public final class SpatialAudioEngine: ObservableObject {
             return
         }
 
-        // Start CoreAudio input capture from the virtual 7.1.4 device
         if !startInputCapture(deviceID: inputDevice.id) {
             audioEngine.stop()
             return
@@ -402,8 +385,6 @@ public final class SpatialAudioEngine: ObservableObject {
         isRunning = false
     }
 
-    /// Plays a spatialized pink-noise sweep through all 12 channels (7.1.4) so the user can
-    /// verify surround positioning, overhead height channels, and head tracking immediately.
     public func toggleSpeakerSweepTest() {
         if isTestToneActive {
             stopSpeakerSweepTest()
@@ -503,14 +484,13 @@ public final class SpatialAudioEngine: ObservableObject {
 
     private func applySubwooferCrossover() {
         guard subwooferLPF.bands.count >= 2 else { return }
-        // Band 0: 85 Hz smooth low-pass crossover so the woofer only outputs deep sub-bass
+
         let lp = subwooferLPF.bands[0]
         lp.filterType = .lowPass
         lp.frequency = 85
         lp.bandwidth = 0.7
         lp.bypass = false
 
-        // Band 1: Gentle 48 Hz sub-woofer warmth (soft-punched, non-boomy)
         let sub = subwooferLPF.bands[1]
         sub.filterType = .parametric
         sub.frequency = 48
@@ -523,14 +503,12 @@ public final class SpatialAudioEngine: ObservableObject {
         guard clarityEQ.bands.count >= 4 else { return }
         let s = surround3DIntensity
 
-        // Band 0: Soft sub-bass warmth (55 Hz)
         let b0 = clarityEQ.bands[0]
         b0.filterType = .lowShelf
         b0.frequency = 55
         b0.gain = 1.8 * clarityAmount
         b0.bypass = false
 
-        // Band 1: Cut punchy/boxy upper-bass (190 Hz) so bass stays soft & subwoofer-like
         let b1 = clarityEQ.bands[1]
         b1.filterType = .parametric
         b1.frequency = 190
@@ -538,7 +516,6 @@ public final class SpatialAudioEngine: ObservableObject {
         b1.gain = -2.2
         b1.bypass = false
 
-        // Band 2: Upper-mid instrument/vocal presence (3.5 kHz)
         let b2 = clarityEQ.bands[2]
         b2.filterType = .parametric
         b2.frequency = 3500
@@ -546,7 +523,6 @@ public final class SpatialAudioEngine: ObservableObject {
         b2.gain = 3.2 * clarityAmount + 1.0 * s
         b2.bypass = false
 
-        // Band 3: Air & 3D sparkle (10.5 kHz)
         let b3 = clarityEQ.bands[3]
         b3.filterType = .highShelf
         b3.frequency = 10500
@@ -569,7 +545,6 @@ private final class SharedRenderState: @unchecked Sendable {
     private var lcgState: UInt32 = 0x12345678
     private var envelopePhase: Double = 0
 
-    // Pre-allocated scratch buffers for stereo -> 7.1.4 Mid/Side + Haas home-theatre separation
     private let scratchCapacity = 4096
     private let scratchL = UnsafeMutablePointer<Float>.allocate(capacity: 4096)
     private let scratchR = UnsafeMutablePointer<Float>.allocate(capacity: 4096)
@@ -614,8 +589,6 @@ private final class SharedRenderState: @unchecked Sendable {
 
         let s3d = surround3DIntensity
 
-        // When discrete 7.1.4 Dolby Atmos is active, fold surround/height instruments into L and R,
-        // keep C for vocals, and keep LFE (3) for the rear woofer.
         if hasDiscreteSurround || !upmixEnabled {
             ring.readChannel(chIdx, fromStartFrame: startFrame, frameCount: frameCount, into: dst)
             if hasDiscreteSurround && (chIdx == 0 || chIdx == 1) {
@@ -629,23 +602,19 @@ private final class SharedRenderState: @unchecked Sendable {
             return
         }
 
-        // Clean, natural 3.1 separation (zero phase-comb distortion):
-        // - L (-90°) & R (+90°): clean stereo instruments
-        // - C (0°): clean center vocals
-        // - SUB (180°): rear subwoofer bass
         ring.readChannel(0, fromStartFrame: startFrame, frameCount: frameCount, into: scratchL)
         ring.readChannel(1, fromStartFrame: startFrame, frameCount: frameCount, into: scratchR)
 
-        let vocalCancel: Float = 0.95 // removes ~100% of center vocals from L & R
+        let vocalCancel: Float = 0.95
 
         switch chIdx {
-        case 0: // L: Left instruments only (0 vocals)
+        case 0:
             for i in 0..<frameCount { dst[i] = scratchL[i] - vocalCancel * scratchR[i] }
-        case 1: // R: Right instruments only (0 vocals)
+        case 1:
             for i in 0..<frameCount { dst[i] = scratchR[i] - vocalCancel * scratchL[i] }
-        case 2: // C: Clean center vocals (shaped 180 Hz - 7.5 kHz by vocalEQ)
+        case 2:
             for i in 0..<frameCount { dst[i] = 0.52 * (scratchL[i] + scratchR[i]) }
-        case 3: // SUB: Rear woofer bass (< 85 Hz by subwooferLPF)
+        case 3:
             for i in 0..<frameCount { dst[i] = 0.60 * (scratchL[i] + scratchR[i]) }
         default:
             dst.initialize(repeating: 0, count: frameCount)
@@ -657,7 +626,7 @@ private final class SharedRenderState: @unchecked Sendable {
     }
 
     func fillPinkNoise(into dest: UnsafeMutablePointer<Float>, frameCount: Int) {
-        // Gentle pulsed white/filtered noise at -18 dBFS for comfortable speaker testing
+
         var b0: Float = 0, b1: Float = 0, b2: Float = 0
         for i in 0..<frameCount {
             lcgState = lcgState &* 1664525 &+ 1013904223

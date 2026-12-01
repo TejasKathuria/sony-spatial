@@ -1,9 +1,6 @@
 import Foundation
 import Darwin
 
-/// Real-time safe, lock-free-style multi-channel ring buffer for interleaved Float32 audio.
-/// Uses a single producer (CoreAudio IOProc) and single consumer (AVAudioSourceNode render block)
-/// with memory barriers and pre-allocated storage (no heap allocations on audio threads).
 public final class MultiChannelRingBuffer: @unchecked Sendable {
     public let maxChannels: Int
     public let capacityFrames: Int
@@ -33,7 +30,6 @@ public final class MultiChannelRingBuffer: @unchecked Sendable {
         buffer.initialize(repeating: 0, count: capacityFrames * maxChannels)
     }
 
-    /// Writes `frameCount` frames of `sourceChannels` interleaved Float32 samples.
     public func write(interleavedSamples: UnsafePointer<Float>, frameCount: Int, sourceChannels: Int) {
         let chToCopy = min(sourceChannels, maxChannels)
         var w = writeFrame
@@ -54,8 +50,6 @@ public final class MultiChannelRingBuffer: @unchecked Sendable {
         writeFrame = w
     }
 
-    /// Advances the consumer read cursor if it fell too far behind or ahead, and reads `frameCount` frames
-    /// for all `maxChannels` into a pre-allocated deinterleaved scratch array or directly by channel.
     public func prepareRead(frameCount: Int) -> Int64 {
         OSMemoryBarrier()
         let w = writeFrame
@@ -73,10 +67,10 @@ public final class MultiChannelRingBuffer: @unchecked Sendable {
         var r = readFrame
         let available = w - r
         if available < Int64(frameCount) {
-            // Let producer build a cushion without resetting cursor aggressively
+
             return -1
         } else if available > Int64(capacityFrames - 1024) {
-            // Overrun: catch up to target cushion
+
             r = w - targetCushion
             readFrame = r
         }

@@ -77,7 +77,6 @@ public final class MainWindowController: NSWindowController {
             root.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
         ])
 
-        // Clean Header
         let header = NSStackView()
         header.orientation = .horizontal
         header.alignment = .centerY
@@ -111,12 +110,10 @@ public final class MainWindowController: NSWindowController {
         header.addArrangedSubview(settingsButton)
         root.addArrangedSubview(header)
 
-        // Central 3D Speaker Map
         headStageView.translatesAutoresizingMaskIntoConstraints = false
         headStageView.heightAnchor.constraint(equalToConstant: 320).isActive = true
         root.addArrangedSubview(headStageView)
 
-        // Essential everyday controls: Volume + Re-center + Test
         volumeSlider.target = self
         volumeSlider.action = #selector(onVolumeChanged)
         muteButton.target = self
@@ -141,7 +138,6 @@ public final class MainWindowController: NSWindowController {
         actionRow.distribution = .fillEqually
         root.addArrangedSubview(actionRow)
 
-        // Minimal Footer
         quickInstallButton.controlSize = .small
         quickInstallButton.target = self
         quickInstallButton.action = #selector(onQuickInstall)

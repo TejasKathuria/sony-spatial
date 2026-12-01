@@ -1,8 +1,6 @@
 import Foundation
 import AVFAudio
 
-/// Unit quaternion representing 3D orientation in Apple's right-handed audio space:
-/// +X = Right, +Y = Up, -Z = Forward (+Z = Backward).
 public struct Quaternion: Sendable, Equatable {
     public var w: Double
     public var x: Double
@@ -18,10 +16,8 @@ public struct Quaternion: Sendable, Equatable {
         self.z = z
     }
 
-    /// Converts an Android Head Tracker axis-angle rotation vector (rx, ry, rz in radians,
-    /// where +X = Right, +Y = Forward, +Z = Up) into Apple audio space (+X = Right, +Y = Up, -Z = Forward).
     public static func fromAndroidAxisAngle(rx: Double, ry: Double, rz: Double) -> Quaternion {
-        // Map Android (X=Right, Y=Forward, Z=Up) -> Apple (X=Right, Y=Up, Z=-Forward)
+
         let ax = rx
         let ay = rz
         let az = -ry
@@ -55,7 +51,6 @@ public struct Quaternion: Sendable, Equatable {
         )
     }
 
-    /// Spherical linear interpolation for smooth head-tracking output.
     public static func slerp(_ a: Quaternion, _ b: Quaternion, t: Double) -> Quaternion {
         var bAdj = b
         var dot = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z
@@ -85,14 +80,12 @@ public struct Quaternion: Sendable, Equatable {
         ).normalized
     }
 
-    /// Rotates a 3D vector by this unit quaternion.
     public func rotate(x vx: Double, y vy: Double, z vz: Double) -> (Double, Double, Double) {
         let qv = Quaternion(w: 0, x: vx, y: vy, z: vz)
         let res = self * qv * self.conjugate
         return (res.x, res.y, res.z)
     }
 
-    /// Converts orientation to AVAudio3DVectorOrientation for AVAudioEnvironmentNode.
     public func toAVAudioVectorOrientation(yawScale: Double = 1.0, pitchScale: Double = 1.0) -> AVAudio3DVectorOrientation {
         if abs(yawScale - 1.0) < 1e-6 && abs(pitchScale - 1.0) < 1e-6 {
             let fwd = rotate(x: 0, y: 0, z: -1)
@@ -115,8 +108,6 @@ public struct Quaternion: Sendable, Equatable {
         )
     }
 
-    /// Returns (yaw, pitch, roll) in degrees in Apple's audio coordinate frame.
-    /// Yaw: +left / -right, Pitch: +up / -down, Roll: +tiltRight / -tiltLeft.
     public func toEulerDegrees() -> (yaw: Double, pitch: Double, roll: Double) {
         let sinPitch = 2.0 * (w * x - y * z)
         let pitch = asin(min(max(sinPitch, -1.0), 1.0))
@@ -137,7 +128,7 @@ public struct Quaternion: Sendable, Equatable {
         let cy = cos(yaw * 0.5), sy = sin(yaw * 0.5)
         let cp = cos(pitch * 0.5), sp = sin(pitch * 0.5)
         let cr = cos(roll * 0.5), sr = sin(roll * 0.5)
-        // Y (yaw) * X (pitch) * Z (roll)
+
         let qy = Quaternion(w: cy, x: 0, y: sy, z: 0)
         let qx = Quaternion(w: cp, x: sp, y: 0, z: 0)
         let qz = Quaternion(w: cr, x: 0, y: 0, z: sr)

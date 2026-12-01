@@ -1,7 +1,5 @@
 import AppKit
 
-/// Polar top-down visualization of the 7.1.4 speaker map with speaker icons
-/// (Midrange speakers, Overhead Tweeters, and Single Rear Woofer) + live head orientation.
 public final class HeadStageNSView: NSView {
     public var yawDegrees: Double = 0 { didSet { needsDisplay = true } }
     public var pitchDegrees: Double = 0 { didSet { needsDisplay = true } }
@@ -22,16 +20,13 @@ public final class HeadStageNSView: NSView {
         let earRadius = size * 0.37
         let heightRadius = size * 0.22
 
-        // Soft card background
         NSColor.controlBackgroundColor.withAlphaComponent(0.6).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
 
-        // Outer midrange ring
         ctx.setStrokeColor(NSColor.secondaryLabelColor.withAlphaComponent(0.20).cgColor)
         ctx.setLineWidth(1.5)
         ctx.strokeEllipse(in: CGRect(x: center.x - earRadius, y: center.y - earRadius, width: earRadius * 2, height: earRadius * 2))
 
-        // Inner tweeter dashed ring
         ctx.saveGState()
         ctx.setStrokeColor(NSColor.systemPurple.withAlphaComponent(0.25).cgColor)
         ctx.setLineWidth(1.0)
@@ -39,7 +34,6 @@ public final class HeadStageNSView: NSView {
         ctx.strokeEllipse(in: CGRect(x: center.x - heightRadius, y: center.y - heightRadius, width: heightRadius * 2, height: heightRadius * 2))
         ctx.restoreGState()
 
-        // Crosshairs
         ctx.setStrokeColor(NSColor.secondaryLabelColor.withAlphaComponent(0.10).cgColor)
         ctx.setLineWidth(1.0)
         ctx.move(to: CGPoint(x: center.x - earRadius, y: center.y))
@@ -48,7 +42,6 @@ public final class HeadStageNSView: NSView {
         ctx.addLine(to: CGPoint(x: center.x, y: center.y + earRadius))
         ctx.strokePath()
 
-        // Listener head + FOV cone rotated by yawDegrees
         ctx.saveGState()
         let pitchShift = CGFloat(pitchDegrees * 0.35)
         ctx.translateBy(x: center.x, y: center.y + pitchShift)
@@ -74,12 +67,10 @@ public final class HeadStageNSView: NSView {
             headIcon.draw(in: CGRect(x: -sz.width / 2, y: -sz.height / 2, width: sz.width, height: sz.height))
         }
 
-        // Forward nose tick
         ctx.setFillColor(accent.cgColor)
         ctx.fill(CGRect(x: -2.0, y: headR - 1, width: 4.0, height: 8))
         ctx.restoreGState()
 
-        // Draw 7.1.4 speakers with SF Symbol speaker icons
         let labelAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 9.0, weight: .semibold),
             .foregroundColor: NSColor.secondaryLabelColor
@@ -106,7 +97,6 @@ public final class HeadStageNSView: NSView {
             let symbolName = isWoofer ? "hifispeaker.fill" : (isTweeter ? "speaker.wave.1.fill" : "speaker.wave.2.fill")
             let iconPt: CGFloat = isHighlighted ? 17 : (isWoofer ? 16 : (isTweeter ? 12.5 : 14))
 
-            // Subtle badge behind speaker icon
             let badgeR: CGFloat = isHighlighted ? 12 : 9.5
             ctx.setFillColor(NSColor.windowBackgroundColor.withAlphaComponent(0.92).cgColor)
             ctx.fillEllipse(in: CGRect(x: sx - badgeR, y: sy - badgeR, width: badgeR * 2, height: badgeR * 2))

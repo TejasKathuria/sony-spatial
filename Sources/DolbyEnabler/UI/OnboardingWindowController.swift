@@ -55,7 +55,6 @@ public final class OnboardingWindowController: NSWindowController {
         root.addArrangedSubview(title)
         root.addArrangedSubview(subtitle)
 
-        // Step 1: Driver
         installDriverButton.bezelStyle = .rounded
         installDriverButton.target = self
         installDriverButton.action = #selector(onInstallDriver)
@@ -67,7 +66,6 @@ public final class OnboardingWindowController: NSWindowController {
         )
         root.addArrangedSubview(step1)
 
-        // Step 2: Headphones
         let btBtn = NSButton(title: "Open Bluetooth Settings", target: self, action: #selector(onOpenBluetooth))
         btBtn.controlSize = .small
         let step2 = makeStepCard(
@@ -78,7 +76,6 @@ public final class OnboardingWindowController: NSWindowController {
         )
         root.addArrangedSubview(step2)
 
-        // Step 3: Apple Music
         let musicBtn = NSButton(title: "Open Apple Music", target: self, action: #selector(onOpenMusic))
         musicBtn.controlSize = .small
         let step3 = makeStepCard(

@@ -1,7 +1,6 @@
 import Foundation
 import IOBluetooth
 
-/// Monitors and assists Bluetooth pairing/connection for Sony WH-1000XM5 headphones.
 @MainActor
 public final class BluetoothManager: ObservableObject {
     public struct PairedHeadphone: Identifiable, Sendable {
