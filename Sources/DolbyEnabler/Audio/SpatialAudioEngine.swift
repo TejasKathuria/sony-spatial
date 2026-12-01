@@ -38,21 +38,12 @@ public final class SpatialAudioEngine: ObservableObject {
         }
     }
 
-    /// Standard CoreAudio kAudioChannelLayoutTag_Atmos_7_1_4 channel order (12 channels).
-    /// Mapped as Midrange ear-level speakers, Overhead/Upper Tweeters, and a single Rear Woofer (SUB).
+    /// Clean 3.1 speaker layout: L, R, C in front + 1 Woofer (SUB) behind.
     public static let atmos714Channels: [SpeakerChannel] = [
-        SpeakerChannel(id: 0,  label: "L",   azimuthDeg: -40,  elevationDeg: 0,   isLFE: false),
-        SpeakerChannel(id: 1,  label: "R",   azimuthDeg: 40,   elevationDeg: 0,   isLFE: false),
-        SpeakerChannel(id: 2,  label: "C",   azimuthDeg: 0,    elevationDeg: 0,   isLFE: false),
-        SpeakerChannel(id: 3,  label: "SUB", azimuthDeg: 180,  elevationDeg: -10, isLFE: true),
-        SpeakerChannel(id: 4,  label: "Ls",  azimuthDeg: -105, elevationDeg: 0,   isLFE: false),
-        SpeakerChannel(id: 5,  label: "Rs",  azimuthDeg: 105,  elevationDeg: 0,   isLFE: false),
-        SpeakerChannel(id: 6,  label: "Lrs", azimuthDeg: -145, elevationDeg: 0,   isLFE: false),
-        SpeakerChannel(id: 7,  label: "Rrs", azimuthDeg: 145,  elevationDeg: 0,   isLFE: false),
-        SpeakerChannel(id: 8,  label: "Ltf", azimuthDeg: -50,  elevationDeg: 50,  isLFE: false),
-        SpeakerChannel(id: 9,  label: "Rtf", azimuthDeg: 50,   elevationDeg: 50,  isLFE: false),
-        SpeakerChannel(id: 10, label: "Ltb", azimuthDeg: -135, elevationDeg: 50,  isLFE: false),
-        SpeakerChannel(id: 11, label: "Rtb", azimuthDeg: 135,  elevationDeg: 50,  isLFE: false)
+        SpeakerChannel(id: 0, label: "L",   azimuthDeg: -40, elevationDeg: 0,   isLFE: false),
+        SpeakerChannel(id: 1, label: "R",   azimuthDeg: 40,  elevationDeg: 0,   isLFE: false),
+        SpeakerChannel(id: 2, label: "C",   azimuthDeg: 0,   elevationDeg: 0,   isLFE: false),
+        SpeakerChannel(id: 3, label: "SUB", azimuthDeg: 180, elevationDeg: -10, isLFE: true)
     ]
 
     @Published public private(set) var isRunning: Bool = false
@@ -314,15 +305,16 @@ public final class SpatialAudioEngine: ObservableObject {
             sourceNodes.append(node)
 
             if chInfo.isLFE {
-                // Route single rear Subwoofer through an 85 Hz low-pass crossover for smooth, soft-punched sub-bass
+                // Route single rear Subwoofer through an 85 Hz low-pass crossover into environmentNode
+                // positioned behind the listener (180°) so bass genuinely comes from the back.
                 audioEngine.connect(node, to: subwooferLPF, format: monoFormat)
-                audioEngine.connect(subwooferLPF, to: audioEngine.mainMixerNode, format: monoFormat)
-                node.volume = 0.85 * lfeBoost
+                audioEngine.connect(subwooferLPF, to: environmentNode, format: monoFormat)
+                node.volume = 1.25 * lfeBoost
             } else {
                 audioEngine.connect(node, to: environmentNode, format: monoFormat)
                 node.renderingAlgorithm = .HRTFHQ
                 node.position = chInfo.position3D(widthScale: soundstageWidth)
-                node.volume = (chIdx >= 4) ? (1.10 * surroundBoost) : 1.0
+                node.volume = 1.0
             }
         }
 
@@ -570,93 +562,46 @@ private final class SharedRenderState: @unchecked Sendable {
         frameCount: Int,
         into dst: UnsafeMutablePointer<Float>
     ) {
-        guard frameCount <= scratchCapacity else {
-            ring.readChannel(chIdx, fromStartFrame: startFrame, frameCount: frameCount, into: dst)
+        guard frameCount <= scratchCapacity, chIdx < 4 else {
+            dst.initialize(repeating: 0, count: frameCount)
             return
         }
 
         let s3d = surround3DIntensity
 
-        // When discrete 7.1.4 Dolby Atmos is active, trust Dolby's discrete separation:
-        // C handles vocals, L/R/Ls/Rs/Lrs/Rrs/Heights handle instruments & ambience naturally.
+        // When discrete 7.1.4 Dolby Atmos is active, fold surround/height instruments into L and R,
+        // keep C for vocals, and keep LFE (3) for the rear woofer.
         if hasDiscreteSurround || !upmixEnabled {
             ring.readChannel(chIdx, fromStartFrame: startFrame, frameCount: frameCount, into: dst)
-            if hasDiscreteSurround && s3d > 0.05 && chIdx >= 4 {
-                let gain = 1.0 + 0.30 * s3d
-                for i in 0..<frameCount { dst[i] *= gain }
+            if hasDiscreteSurround && (chIdx == 0 || chIdx == 1) {
+                let extraChannels = (chIdx == 0) ? [4, 6, 8, 10] : [5, 7, 9, 11]
+                for extra in extraChannels where extra < activeInputChannels {
+                    ring.readChannel(extra, fromStartFrame: startFrame, frameCount: frameCount, into: scratchCh)
+                    let foldGain: Float = 0.45
+                    for i in 0..<frameCount { dst[i] += foldGain * scratchCh[i] }
+                }
             }
             return
         }
 
-        // Simple, natural 7.1.4 separation:
-        // - Left & Right: focus on instruments
-        // - Center (C): focus on vocals
-        // - Rear (Ls, Rs, Lrs, Rrs): instruments + a little vocals (not too much)
+        // Clean 3.1 Separation for Stereo tracks:
+        // - L (0) & R (1): instruments
+        // - C (2): vocals
+        // - SUB (3): rear woofer bass
         ring.readChannel(0, fromStartFrame: startFrame, frameCount: frameCount, into: scratchL)
         ring.readChannel(1, fromStartFrame: startFrame, frameCount: frameCount, into: scratchR)
 
         let instCancel: Float = 0.45 + 0.25 * s3d
-        let surrGain = 0.55 + 0.45 * s3d
 
         switch chIdx {
-        case 0: // L: Focus on left instruments
+        case 0: // L: Left instruments
             for i in 0..<frameCount { dst[i] = scratchL[i] - instCancel * scratchR[i] }
-        case 1: // R: Focus on right instruments
+        case 1: // R: Right instruments
             for i in 0..<frameCount { dst[i] = scratchR[i] - instCancel * scratchL[i] }
-        case 2: // C: Focus on vocals
+        case 2: // C: Center vocals
             for i in 0..<frameCount { dst[i] = 0.58 * (scratchL[i] + scratchR[i]) }
-        case 3: // LFE: Rear subwoofer bass
-            for i in 0..<frameCount { dst[i] = 0.55 * (scratchL[i] + scratchR[i]) }
-        case 4: // Ls: Side Left instruments + a little vocals
-            let d = max(Int64(0), startFrame - 350)
-            ring.readChannel(0, fromStartFrame: d, frameCount: frameCount, into: scratchCh)
-            for i in 0..<frameCount {
-                let inst = 0.70 * (scratchL[i] - 0.5 * scratchR[i]) + 0.30 * scratchCh[i]
-                let littleVocals = 0.14 * (scratchL[i] + scratchR[i])
-                dst[i] = surrGain * (inst + littleVocals)
-            }
-        case 5: // Rs: Side Right instruments + a little vocals
-            let d = max(Int64(0), startFrame - 350)
-            ring.readChannel(1, fromStartFrame: d, frameCount: frameCount, into: scratchCh)
-            for i in 0..<frameCount {
-                let inst = 0.70 * (scratchR[i] - 0.5 * scratchL[i]) + 0.30 * scratchCh[i]
-                let littleVocals = 0.14 * (scratchL[i] + scratchR[i])
-                dst[i] = surrGain * (inst + littleVocals)
-            }
-        case 6: // Lrs: Rear Left instruments + a little vocals
-            let d = max(Int64(0), startFrame - 660)
-            ring.readChannel(0, fromStartFrame: d, frameCount: frameCount, into: scratchL)
-            ring.readChannel(1, fromStartFrame: d, frameCount: frameCount, into: scratchR)
-            for i in 0..<frameCount {
-                dst[i] = surrGain * (0.55 * (scratchL[i] - 0.55 * scratchR[i]) + 0.12 * (scratchL[i] + scratchR[i]))
-            }
-        case 7: // Rrs: Rear Right instruments + a little vocals
-            let d = max(Int64(0), startFrame - 660)
-            ring.readChannel(0, fromStartFrame: d, frameCount: frameCount, into: scratchL)
-            ring.readChannel(1, fromStartFrame: d, frameCount: frameCount, into: scratchR)
-            for i in 0..<frameCount {
-                dst[i] = surrGain * (0.55 * (scratchR[i] - 0.55 * scratchL[i]) + 0.12 * (scratchL[i] + scratchR[i]))
-            }
-        case 8: // Ltf: Top Front Left height (11ms Haas delay)
-            let d = max(Int64(0), startFrame - 485)
-            ring.readChannel(0, fromStartFrame: d, frameCount: frameCount, into: scratchL)
-            ring.readChannel(1, fromStartFrame: d, frameCount: frameCount, into: scratchR)
-            for i in 0..<frameCount { dst[i] = surrGain * 0.48 * (scratchL[i] - 0.55 * scratchR[i]) }
-        case 9: // Rtf: Top Front Right height (11ms Haas delay)
-            let d = max(Int64(0), startFrame - 485)
-            ring.readChannel(0, fromStartFrame: d, frameCount: frameCount, into: scratchL)
-            ring.readChannel(1, fromStartFrame: d, frameCount: frameCount, into: scratchR)
-            for i in 0..<frameCount { dst[i] = surrGain * 0.48 * (scratchR[i] - 0.55 * scratchL[i]) }
-        case 10: // Ltb: Top Rear Left height (23ms Haas delay)
-            let d = max(Int64(0), startFrame - 1015)
-            ring.readChannel(0, fromStartFrame: d, frameCount: frameCount, into: scratchL)
-            ring.readChannel(1, fromStartFrame: d, frameCount: frameCount, into: scratchR)
-            for i in 0..<frameCount { dst[i] = surrGain * 0.42 * (scratchL[i] - scratchR[i]) }
-        case 11: // Rtb: Top Rear Right height (23ms Haas delay)
-            let d = max(Int64(0), startFrame - 1015)
-            ring.readChannel(0, fromStartFrame: d, frameCount: frameCount, into: scratchL)
-            ring.readChannel(1, fromStartFrame: d, frameCount: frameCount, into: scratchR)
-            for i in 0..<frameCount { dst[i] = surrGain * 0.42 * (scratchR[i] - scratchL[i]) }
+        case 3: // SUB: Rear woofer bass
+            for i in 0..<frameCount { dst[i] = 0.65 * (scratchL[i] + scratchR[i]) }
         default:
             dst.initialize(repeating: 0, count: frameCount)
         }

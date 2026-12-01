@@ -127,7 +127,7 @@ public final class HeadStageNSView: NSView {
 
         // Clean bottom legend
         let legend = NSAttributedString(
-            string: "Blue: Midrange   •   Purple: Overhead Tweeters   •   Orange: Rear Woofer",
+            string: "Blue: Front Speakers (L, C, R)   •   Orange: Rear Woofer (Bass)",
             attributes: [.font: NSFont.systemFont(ofSize: 9.0, weight: .medium), .foregroundColor: NSColor.tertiaryLabelColor]
         )
         let lSize = legend.size()
