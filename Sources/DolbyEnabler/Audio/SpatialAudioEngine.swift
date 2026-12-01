@@ -154,6 +154,16 @@ public final class SpatialAudioEngine: ObservableObject {
             yawScale: yScale,
             pitchScale: pScale
         )
+
+        if sourceNodes.count >= 4 {
+            let rawYaw = quaternion.toEulerDegrees().yaw * yScale
+            let turn = Float(min(1.0, abs(rawYaw) / 50.0))
+            let instGain: Float = 1.0 + 0.35 * turn
+            let vocalGain: Float = max(0.35, 1.0 - 0.65 * turn)
+            sourceNodes[0].volume = instGain
+            sourceNodes[1].volume = instGain
+            sourceNodes[2].volume = vocalGain
+        }
     }
 
     public func start(
