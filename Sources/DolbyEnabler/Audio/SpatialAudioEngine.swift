@@ -161,7 +161,7 @@ public final class SpatialAudioEngine: ObservableObject {
             let rawYaw = quaternion.toEulerDegrees().yaw * yScale
             let turn = Float(min(1.0, abs(rawYaw) / 50.0))
             let instGain: Float = 1.0 + 0.40 * turn
-            let vocalGain: Float = max(0.08, 1.0 - 0.92 * turn)
+            let vocalGain: Float = max(0.08, 1.20 - 1.12 * turn)
             sourceNodes[0].volume = instGain
             sourceNodes[1].volume = instGain
             sourceNodes[2].volume = vocalGain
