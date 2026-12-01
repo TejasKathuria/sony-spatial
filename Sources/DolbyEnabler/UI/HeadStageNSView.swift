@@ -131,14 +131,6 @@ public final class HeadStageNSView: NSView {
             let labelY = isWoofer ? (sy + badgeR + 2) : (sy - badgeR - strSize.height - 1)
             str.draw(at: CGPoint(x: sx - strSize.width / 2, y: labelY))
         }
-
-        // Clean bottom legend
-        let legend = NSAttributedString(
-            string: "Blue: Front Speakers (L, C, R)   •   Orange: Rear Woofer (Bass)",
-            attributes: [.font: NSFont.systemFont(ofSize: 9.0, weight: .medium), .foregroundColor: NSColor.tertiaryLabelColor]
-        )
-        let lSize = legend.size()
-        legend.draw(at: CGPoint(x: (w - lSize.width) / 2, y: 6))
     }
 
     private func tintedSymbol(_ name: String, size: CGFloat, color: NSColor) -> NSImage? {

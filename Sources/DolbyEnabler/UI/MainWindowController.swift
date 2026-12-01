@@ -204,9 +204,8 @@ public final class MainWindowController: NSWindowController {
         statusPill.textColor = headTracker.state == .streaming ? .systemGreen : .secondaryLabelColor
 
         quickInstallButton.isHidden = deviceManager.isDriverInstalled
-        footerStatusLabel.stringValue = deviceManager.isDriverInstalled
-            ? (spatialEngine.isRunning ? "7.1.4 Spatial Engine Running" : "Ready — Click Enable Spatial Audio")
-            : "Virtual 7.1.4 Driver Required"
+        footerStatusLabel.isHidden = deviceManager.isDriverInstalled
+        footerStatusLabel.stringValue = deviceManager.isDriverInstalled ? "" : "Virtual 7.1.4 Driver Required"
 
         if let outDev = selectedOutputDevice() {
             let hwVol = deviceManager.getOutputVolume(outDev.id)
