@@ -118,7 +118,13 @@ public final class HeadStageNSView: NSView {
                 icon.draw(in: CGRect(x: sx - isz.width / 2, y: sy - isz.height / 2, width: isz.width, height: isz.height))
             }
 
-            let title = isWoofer ? "SUB" : ch.label
+            let title: String
+            switch ch.label {
+            case "C": title = "C (Vocal)"
+            case "L": title = "L (Instrument)"
+            case "R": title = "R (Instrument)"
+            default:  title = "SUB (Bass)"
+            }
             let str = NSAttributedString(string: title, attributes: isHighlighted ? activeAttrs : labelAttrs)
             let strSize = str.size()
             let labelY = isWoofer ? (sy + badgeR + 2) : (sy - badgeR - strSize.height - 1)

@@ -131,6 +131,7 @@ public final class SpatialAudioEngine: ObservableObject {
     private var environmentNode = AVAudioEnvironmentNode()
     private var clarityEQ = AVAudioUnitEQ(numberOfBands: 4)
     private var subwooferLPF = AVAudioUnitEQ(numberOfBands: 2)
+    private var vocalEQ = AVAudioUnitEQ(numberOfBands: 2)
     private var sourceNodes: [AVAudioSourceNode] = []
 
     private let ringBuffer = MultiChannelRingBuffer(maxChannels: 12, capacityFramesPowerOf2: 16384)
@@ -223,6 +224,7 @@ public final class SpatialAudioEngine: ObservableObject {
         environmentNode = AVAudioEnvironmentNode()
         clarityEQ = AVAudioUnitEQ(numberOfBands: 4)
         subwooferLPF = AVAudioUnitEQ(numberOfBands: 2)
+        vocalEQ = AVAudioUnitEQ(numberOfBands: 2)
         sourceNodes.removeAll()
 
         // Route AVAudioEngine output directly to the selected headphones (WH-1000XM5)
@@ -245,6 +247,7 @@ public final class SpatialAudioEngine: ObservableObject {
         audioEngine.attach(environmentNode)
         audioEngine.attach(clarityEQ)
         audioEngine.attach(subwooferLPF)
+        audioEngine.attach(vocalEQ)
         environmentNode.listenerPosition = AVAudio3DPoint(x: 0, y: 0, z: 0)
         environmentNode.listenerVectorOrientation = AVAudio3DVectorOrientation(
             forward: AVAudio3DVector(x: 0, y: 0, z: -1),
@@ -257,6 +260,7 @@ public final class SpatialAudioEngine: ObservableObject {
         environmentNode.reverbParameters.level = roomDepthDB
         applyClarityEQ()
         applySubwooferCrossover()
+        applyVocalFilter()
         renderState.upmixEnabled = homeTheatreUpmixEnabled
         renderState.surround3DIntensity = surround3DIntensity
 
@@ -320,6 +324,13 @@ public final class SpatialAudioEngine: ObservableObject {
                 audioEngine.connect(node, to: subwooferLPF, format: monoFormat)
                 audioEngine.connect(subwooferLPF, to: environmentNode, format: monoFormat)
                 node.volume = 1.25 * lfeBoost
+            } else if chIdx == 2 {
+                // Route Center (Vocal) through clean vocal-band EQ (180 Hz - 7.5 kHz) into environmentNode
+                audioEngine.connect(node, to: vocalEQ, format: monoFormat)
+                audioEngine.connect(vocalEQ, to: environmentNode, format: monoFormat)
+                node.renderingAlgorithm = .HRTFHQ
+                node.position = chInfo.position3D(widthScale: soundstageWidth)
+                node.volume = 1.0
             } else {
                 audioEngine.connect(node, to: environmentNode, format: monoFormat)
                 node.renderingAlgorithm = .HRTFHQ
@@ -474,6 +485,21 @@ public final class SpatialAudioEngine: ObservableObject {
         return true
     }
 
+    private func applyVocalFilter() {
+        guard vocalEQ.bands.count >= 2 else { return }
+        let hp = vocalEQ.bands[0]
+        hp.filterType = .highPass
+        hp.frequency = 180
+        hp.bandwidth = 0.7
+        hp.bypass = false
+
+        let lp = vocalEQ.bands[1]
+        lp.filterType = .lowPass
+        lp.frequency = 7500
+        lp.bandwidth = 0.7
+        lp.bypass = false
+    }
+
     private func applySubwooferCrossover() {
         guard subwooferLPF.bands.count >= 2 else { return }
         // Band 0: 85 Hz smooth low-pass crossover so the woofer only outputs deep sub-bass
@@ -609,17 +635,17 @@ private final class SharedRenderState: @unchecked Sendable {
         ring.readChannel(0, fromStartFrame: startFrame, frameCount: frameCount, into: scratchL)
         ring.readChannel(1, fromStartFrame: startFrame, frameCount: frameCount, into: scratchR)
 
-        let width: Float = 0.20 * surround3DIntensity
+        let width: Float = 0.38 * max(0.3, surround3DIntensity)
 
         switch chIdx {
-        case 0: // L: Clean left instruments
+        case 0: // L: Clean left instruments (center vocals reduced)
             for i in 0..<frameCount { dst[i] = scratchL[i] - width * scratchR[i] }
-        case 1: // R: Clean right instruments
+        case 1: // R: Clean right instruments (center vocals reduced)
             for i in 0..<frameCount { dst[i] = scratchR[i] - width * scratchL[i] }
-        case 2: // C: Clean center vocals
-            for i in 0..<frameCount { dst[i] = 0.45 * (scratchL[i] + scratchR[i]) }
-        case 3: // SUB: Rear woofer bass
-            for i in 0..<frameCount { dst[i] = 0.55 * (scratchL[i] + scratchR[i]) }
+        case 2: // C: Clean center vocals (shaped 180 Hz - 7.5 kHz by vocalEQ)
+            for i in 0..<frameCount { dst[i] = 0.52 * (scratchL[i] + scratchR[i]) }
+        case 3: // SUB: Rear woofer bass (< 85 Hz by subwooferLPF)
+            for i in 0..<frameCount { dst[i] = 0.60 * (scratchL[i] + scratchR[i]) }
         default:
             dst.initialize(repeating: 0, count: frameCount)
         }
