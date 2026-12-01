@@ -157,65 +157,11 @@ public final class SpatialAudioEngine: ObservableObject {
 
     public func updateHeadOrientation(_ quaternion: Quaternion) {
         guard isRunning, spatialMode == .headTracked714 else { return }
-        let euler = quaternion.toEulerDegrees()
-        let rawYaw = euler.yaw * (invertYaw ? -yawSensitivity : yawSensitivity)
-        let rawPitch = euler.pitch * (invertPitch ? -pitchSensitivity : pitchSensitivity)
-
-        // Keep listener level (no roll tilt) and handle head-turn focus cleanly
-        let pitchOnly = Quaternion.fromEulerRadians(
-            yaw: 0,
-            pitch: rawPitch * .pi / 180.0,
-            roll: 0
-        )
-        environmentNode.listenerVectorOrientation = pitchOnly.toAVAudioVectorOrientation()
-
-        let normTurn = Float(max(-1.0, min(1.0, rawYaw / 45.0))) // +1 = Left, -1 = Right
-        let t = abs(normTurn)
-        renderState.turnAmount = t
-
-        if sourceNodes.count >= 12 {
-            // 1. Front instruments (L, R) focus toward front-center while keeping minimum ±14° separation
-            //    so L & R never stack on the exact same coordinate or phase-cancel.
-            let frontSpread = max(0.28, 1.0 - 0.72 * t)
-            let instGain: Float = 1.0 + 0.40 * t
-
-            sourceNodes[0].position = Self.pointOnSphere(azimuthDeg: -40.0 * soundstageWidth * frontSpread, elevationDeg: 0)
-            sourceNodes[1].position = Self.pointOnSphere(azimuthDeg: 40.0 * soundstageWidth * frontSpread, elevationDeg: 0)
-            sourceNodes[0].volume = instGain
-            sourceNodes[1].volume = instGain
-
-            // 2. Singer/Vocals (C) pan to the opposite ear (±85°) & fade low
-            let vocalAzimuth = normTurn * 85.0 // +yaw (Left) -> +85° (Right ear); -yaw (Right) -> -85° (Left ear)
-            sourceNodes[2].position = Self.pointOnSphere(azimuthDeg: vocalAzimuth, elevationDeg: 0)
-            let rearAmount = Float(max(0.0, min(1.0, (abs(rawYaw) - 70.0) / 70.0)))
-            let vocalLevel = max(0.15, 1.0 - 0.85 * t) * (1.0 - 0.45 * rearAmount)
-            sourceNodes[2].volume = vocalLevel
-
-            // 3. Rear is Woofer: turning toward rear emphasizes the rear subwoofer smoothly
-            sourceNodes[3].volume = 0.85 * lfeBoost * (1.0 + 0.85 * rearAmount)
-
-            // 4. Surrounds & heights keep minimum 0.35 spread so Ls (L-R) and Rs (R-L) NEVER phase-cancel!
-            let surrSpread = max(0.35, 1.0 - 0.65 * t)
-            let surrTurnGain = 1.10 * surroundBoost * (1.0 + 0.30 * t)
-            for idx in 4..<12 {
-                let ch = Self.atmos714Channels[idx]
-                sourceNodes[idx].position = Self.pointOnSphere(
-                    azimuthDeg: ch.azimuthDeg * soundstageWidth * surrSpread,
-                    elevationDeg: ch.elevationDeg * (1.0 - 0.4 * t)
-                )
-                sourceNodes[idx].volume = surrTurnGain
-            }
-        }
-    }
-
-    private static func pointOnSphere(azimuthDeg: Float, elevationDeg: Float) -> AVAudio3DPoint {
-        let r: Float = 2.0
-        let az = max(-175.0, min(175.0, azimuthDeg)) * .pi / 180.0
-        let el = elevationDeg * .pi / 180.0
-        return AVAudio3DPoint(
-            x: r * cos(el) * sin(az),
-            y: r * sin(el),
-            z: -r * cos(el) * cos(az)
+        let yScale = invertYaw ? -yawSensitivity : yawSensitivity
+        let pScale = invertPitch ? -pitchSensitivity : pitchSensitivity
+        environmentNode.listenerVectorOrientation = quaternion.toAVAudioVectorOrientation(
+            yawScale: yScale,
+            pitchScale: pScale
         )
     }
 
@@ -642,47 +588,55 @@ private final class SharedRenderState: @unchecked Sendable {
             return
         }
 
-        // Gentle Stereo -> 7.1.4 Home Theatre Matrix (sofa acoustics):
-        // Keeps L and R full and rich with instruments (no hollow over-cancellation),
-        // anchors Center vocals at C, and wraps subtle Haas ambience to surrounds/heights.
+        // Simple, natural 7.1.4 separation:
+        // - Left & Right: focus on instruments
+        // - Center (C): focus on vocals
+        // - Rear (Ls, Rs, Lrs, Rrs): instruments + a little vocals (not too much)
         ring.readChannel(0, fromStartFrame: startFrame, frameCount: frameCount, into: scratchL)
         ring.readChannel(1, fromStartFrame: startFrame, frameCount: frameCount, into: scratchR)
 
-        // Reduce cross-cancellation to 0 as you turn so L & R stay in-phase right in front of you
-        let gentleCancel = (0.22 + 0.14 * s3d) * (1.0 - turnAmount)
-        let surrGain = 0.45 + 0.45 * s3d
+        let instCancel: Float = 0.45 + 0.25 * s3d
+        let surrGain = 0.55 + 0.45 * s3d
 
         switch chIdx {
-        case 0: // L: Full left instruments
-            for i in 0..<frameCount { dst[i] = scratchL[i] - gentleCancel * scratchR[i] }
-        case 1: // R: Full right instruments
-            for i in 0..<frameCount { dst[i] = scratchR[i] - gentleCancel * scratchL[i] }
-        case 2: // C: Balanced center vocals
-            for i in 0..<frameCount { dst[i] = 0.48 * (scratchL[i] + scratchR[i]) }
+        case 0: // L: Focus on left instruments
+            for i in 0..<frameCount { dst[i] = scratchL[i] - instCancel * scratchR[i] }
+        case 1: // R: Focus on right instruments
+            for i in 0..<frameCount { dst[i] = scratchR[i] - instCancel * scratchL[i] }
+        case 2: // C: Focus on vocals
+            for i in 0..<frameCount { dst[i] = 0.58 * (scratchL[i] + scratchR[i]) }
         case 3: // LFE: Rear subwoofer bass
-            for i in 0..<frameCount { dst[i] = 0.52 * (scratchL[i] + scratchR[i]) }
-        case 4: // Ls: Side Left ambience
+            for i in 0..<frameCount { dst[i] = 0.55 * (scratchL[i] + scratchR[i]) }
+        case 4: // Ls: Side Left instruments + a little vocals
             let d = max(Int64(0), startFrame - 350)
             ring.readChannel(0, fromStartFrame: d, frameCount: frameCount, into: scratchCh)
             for i in 0..<frameCount {
-                dst[i] = surrGain * (0.65 * (scratchL[i] - scratchR[i]) + 0.35 * scratchCh[i])
+                let inst = 0.70 * (scratchL[i] - 0.5 * scratchR[i]) + 0.30 * scratchCh[i]
+                let littleVocals = 0.14 * (scratchL[i] + scratchR[i])
+                dst[i] = surrGain * (inst + littleVocals)
             }
-        case 5: // Rs: Side Right ambience
+        case 5: // Rs: Side Right instruments + a little vocals
             let d = max(Int64(0), startFrame - 350)
             ring.readChannel(1, fromStartFrame: d, frameCount: frameCount, into: scratchCh)
             for i in 0..<frameCount {
-                dst[i] = surrGain * (0.65 * (scratchR[i] - scratchL[i]) + 0.35 * scratchCh[i])
+                let inst = 0.70 * (scratchR[i] - 0.5 * scratchL[i]) + 0.30 * scratchCh[i]
+                let littleVocals = 0.14 * (scratchL[i] + scratchR[i])
+                dst[i] = surrGain * (inst + littleVocals)
             }
-        case 6: // Lrs: Rear Left
+        case 6: // Lrs: Rear Left instruments + a little vocals
             let d = max(Int64(0), startFrame - 660)
             ring.readChannel(0, fromStartFrame: d, frameCount: frameCount, into: scratchL)
             ring.readChannel(1, fromStartFrame: d, frameCount: frameCount, into: scratchR)
-            for i in 0..<frameCount { dst[i] = surrGain * 0.55 * (scratchL[i] - 0.65 * scratchR[i]) }
-        case 7: // Rrs: Rear Right
+            for i in 0..<frameCount {
+                dst[i] = surrGain * (0.55 * (scratchL[i] - 0.55 * scratchR[i]) + 0.12 * (scratchL[i] + scratchR[i]))
+            }
+        case 7: // Rrs: Rear Right instruments + a little vocals
             let d = max(Int64(0), startFrame - 660)
             ring.readChannel(0, fromStartFrame: d, frameCount: frameCount, into: scratchL)
             ring.readChannel(1, fromStartFrame: d, frameCount: frameCount, into: scratchR)
-            for i in 0..<frameCount { dst[i] = surrGain * 0.55 * (scratchR[i] - 0.65 * scratchL[i]) }
+            for i in 0..<frameCount {
+                dst[i] = surrGain * (0.55 * (scratchR[i] - 0.55 * scratchL[i]) + 0.12 * (scratchL[i] + scratchR[i]))
+            }
         case 8: // Ltf: Top Front Left height (11ms Haas delay)
             let d = max(Int64(0), startFrame - 485)
             ring.readChannel(0, fromStartFrame: d, frameCount: frameCount, into: scratchL)
