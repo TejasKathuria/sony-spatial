@@ -578,30 +578,36 @@ private final class SharedRenderState: @unchecked Sendable {
         // optionally layer subtle Boom-style 3D psychoacoustic width & Haas envelopment.
         if hasDiscreteSurround || !upmixEnabled {
             ring.readChannel(chIdx, fromStartFrame: startFrame, frameCount: frameCount, into: dst)
-            if hasDiscreteSurround && s3d > 0.05 && chIdx >= 4 {
-                // Boost discrete surround & height presence + subtle delayed cross-envelopment
-                let gain = 1.0 + 0.45 * s3d
-                for i in 0..<frameCount { dst[i] *= gain }
+            if hasDiscreteSurround && s3d > 0.05 {
+                if chIdx == 2 {
+                    // Keep Center vocals crisp and anchored front-and-center
+                    for i in 0..<frameCount { dst[i] *= 1.15 }
+                } else if chIdx >= 4 {
+                    // Boost discrete surround & height presence
+                    let gain = 1.0 + 0.45 * s3d
+                    for i in 0..<frameCount { dst[i] *= gain }
+                }
             }
             return
         }
 
         // Boom-style 3D Surround + 7.1.4 Home Theatre Matrix Separation:
-        // Widens Side (L-R) energy, anchors Center vocals, and wraps decorrelated Haas
-        // taps around side, rear, and overhead height speakers.
+        // Isolates center-panned vocals to Center (C) and cancels center bleed from L/R
+        // so Left and Right primarily carry wide stereo instruments.
         ring.readChannel(0, fromStartFrame: startFrame, frameCount: frameCount, into: scratchL)
         ring.readChannel(1, fromStartFrame: startFrame, frameCount: frameCount, into: scratchR)
 
-        let sideBoost = 0.25 + 0.35 * s3d // cross-bleed subtraction for wide L/R separation
-        let surrGain = 0.55 + 0.55 * s3d  // side/rear/height envelopment
+        let vocalCancel = 0.55 + 0.35 * s3d // removes center vocals from L/R so L/R carry instruments
+        let centerGain = 0.55 + 0.20 * s3d  // strong dead-center vocal presence on C
+        let surrGain = 0.55 + 0.55 * s3d    // side/rear/height envelopment
 
         switch chIdx {
-        case 0: // L: Wide discrete left
-            for i in 0..<frameCount { dst[i] = scratchL[i] - sideBoost * scratchR[i] }
-        case 1: // R: Wide discrete right
-            for i in 0..<frameCount { dst[i] = scratchR[i] - sideBoost * scratchL[i] }
-        case 2: // C: Focused center vocals / lead
-            for i in 0..<frameCount { dst[i] = 0.42 * (scratchL[i] + scratchR[i]) }
+        case 0: // L: Instruments panned left (center vocals cancelled out)
+            for i in 0..<frameCount { dst[i] = scratchL[i] - vocalCancel * scratchR[i] }
+        case 1: // R: Instruments panned right (center vocals cancelled out)
+            for i in 0..<frameCount { dst[i] = scratchR[i] - vocalCancel * scratchL[i] }
+        case 2: // C: Vocals & center lead anchored dead-center
+            for i in 0..<frameCount { dst[i] = centerGain * (scratchL[i] + scratchR[i]) }
         case 3: // LFE: Punchy mono sub-bass
             for i in 0..<frameCount { dst[i] = 0.52 * (scratchL[i] + scratchR[i]) }
         case 4: // Ls: Side Left (instant out-of-phase + 8ms Haas tap)
